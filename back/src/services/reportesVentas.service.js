@@ -16,6 +16,8 @@ import { hoy as hoyDeSucursal } from '../repositories/puntos.repository.js';
 import { respuestaVentas, respuestaCobrosAnteriores } from '../serializers/reportesVentas.serializer.js';
 import { detalleVenta as serializarDetalle, respuestaConsumo, resumenesPorVenta } from '../serializers/consumoVentas.serializer.js';
 import { respuestaAnalisis } from '../serializers/analisisVentas.serializer.js';
+import * as movRepo from '../repositories/movimientoVentas.repository.js';
+import { respuestaMovimiento } from '../serializers/movimientoVentas.serializer.js';
 
 // Cada quien ve solo sus sucursales (administrador y gerente las que tienen asignadas; el AdminGlobal, todas)
 function resolverSucursales(actor, pedidas) {
@@ -211,4 +213,21 @@ export async function cobrosAnteriores(actor, q) {
     repo.resumenCobrosAnteriores(pool, e, sucursales, f),
   ]);
   return respuestaCobrosAnteriores({ filas, resumen, consulta: q });
+}
+
+// Lo que se levantó, se entregó o debía entregarse en el periodo (solo notas de servicio)
+export async function movimiento(actor, empresa, q) {
+  const e = actor.empresaId;
+  const sucursales = resolverSucursales(actor, q.sucursales);
+  if (!sucursales.length) throw new ErrorHttp(403, 'No tienes sucursales asignadas');
+  const pagina = { pestana: q.pestana, pagina: q.pagina, limite: q.limite };
+  if (empresa.tipo_negocio !== 'limpieza' || q.giro === 'productos') {
+    return respuestaMovimiento({ contadores: {}, filas: [], ...pagina });
+  }
+  const f = { desde: q.desde, hasta: q.hasta, empleadoId: q.empleadoId ?? null };
+  const [contadores, filas] = await Promise.all([
+    movRepo.contadores(pool, e, sucursales, f),
+    movRepo.listar(pool, e, sucursales, f, pagina),
+  ]);
+  return respuestaMovimiento({ contadores, filas, ...pagina });
 }

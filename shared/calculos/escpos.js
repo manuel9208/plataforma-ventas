@@ -12,6 +12,26 @@ const CP850 = {
 // Para impresoras que no imprimen acentos, o letras que no existen en la tabla
 const SIMPLE = { '·': '-', '–': '-', '—': '-', '“': '"', '”': '"', '‘': "'", '’': "'", '¿': '?', '¡': '!', '°': 'o', '€': 'E' };
 
+// Misma lista que el CHECK de la tabla cajas y que cajas.validator.js
+export const CLARIDADES_TICKET = ['normal', 'fuerte', 'maxima'];
+
+// densidad: GS ( K función 49 (0 = de fábrica, 1 a 6 = más oscuro)
+// velocidad: GS ( K función 50 (1 = la más lenta: el cabezal calienta más cada punto)
+// Las impresoras que no conocen estos comandos los ignoran. La negrita en todo funciona en cualquiera.
+const AJUSTES_CLARIDAD = {
+  normal: { densidad: null, velocidad: null, negritaSiempre: false, dobleGolpe: false },
+  fuerte: { densidad: 3, velocidad: null, negritaSiempre: true, dobleGolpe: false },
+  maxima: { densidad: 6, velocidad: 1, negritaSiempre: true, dobleGolpe: true },
+};
+
+// Tipo de corte (lo elige cada computadora). La impresora no avisa si cortó: por eso se prueba a mano.
+export const CORTES_TICKET = ['normal', 'alternativo', 'antiguo'];
+const COMANDOS_CORTE = {
+  normal: [GS, 0x56, 0x01], // GS V 1: corte parcial básico
+  alternativo: [GS, 0x56, 0x42, 0x00], // GS V B 0: avanza hasta la cuchilla y corta
+  antiguo: [ESC, 0x69], // ESC i: impresoras viejas o genéricas
+};
+
 function codificar(texto, acentos) {
   const salida = [];
   for (const ch of String(texto ?? '')) {
@@ -32,9 +52,14 @@ function codificar(texto, acentos) {
 
 const ALINEAR = { izq: 0, centro: 1, der: 2 };
 
-// doc: { renglones, cajon, cortar }
-export function documentoAEscPos(doc, { acentos = true } = {}) {
+// doc: { renglones, cajon, cortar, claridad? } · la claridad de "opciones" manda sobre la del documento
+export function documentoAEscPos(doc, { acentos = true, claridad, tipoCorte = 'normal' } = {}) {
+  const ajuste = AJUSTES_CLARIDAD[claridad ?? doc.claridad] ?? AJUSTES_CLARIDAD.normal;
+
   const b = [ESC, 0x40, ESC, 0x74, acentos ? 2 : 0]; // iniciar + tabla de caracteres
+  if (ajuste.densidad !== null) b.push(GS, 0x28, 0x4b, 0x02, 0x00, 0x31, ajuste.densidad);
+  if (ajuste.velocidad !== null) b.push(GS, 0x28, 0x4b, 0x02, 0x00, 0x32, ajuste.velocidad);
+  if (ajuste.dobleGolpe) b.push(ESC, 0x47, 1); // doble pasada
   if (doc.cajon) b.push(ESC, 0x70, 0x00, 0x19, 0xfa); // abrir cajón
 
   let alinear = 'izq';
@@ -45,8 +70,9 @@ export function documentoAEscPos(doc, { acentos = true } = {}) {
       b.push(ESC, 0x61, ALINEAR[r.alinear] ?? 0);
       alinear = r.alinear;
     }
-    if (Boolean(r.negrita) !== negrita) {
-      negrita = Boolean(r.negrita);
+    const quiereNegrita = ajuste.negritaSiempre || Boolean(r.negrita);
+    if (quiereNegrita !== negrita) {
+      negrita = quiereNegrita;
       b.push(ESC, 0x45, negrita ? 1 : 0);
     }
     if (Boolean(r.grande) !== grande) {
@@ -57,9 +83,10 @@ export function documentoAEscPos(doc, { acentos = true } = {}) {
     b.push(LF);
   }
 
-  b.push(ESC, 0x61, 0, ESC, 0x45, 0, GS, 0x21, 0); // todo como estaba
-  b.push(ESC, 0x64, doc.cortar ? 5 : 3); // avanzar el papel
-  if (doc.cortar) b.push(GS, 0x56, 0x42, 0x00); // cortar
+  b.push(ESC, 0x61, 0, ESC, 0x45, 0, ESC, 0x47, 0, GS, 0x21, 0); // todo como estaba
+  b.push(ESC, 0x64, doc.cortar ? 5 : 3); // avanzar el papel hasta la cuchilla
+  // Corte parcial en su forma más básica (GS V 1): la entienden casi todas las térmicas, también las genéricas
+  if (doc.cortar) b.push(...(COMANDOS_CORTE[tipoCorte] ?? COMANDOS_CORTE.normal));
   return Uint8Array.from(b);
 }
 

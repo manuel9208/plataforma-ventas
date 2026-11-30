@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as svc from '../../services/caja.service.js';
 
-const POR_DEFECTO = { anchoPapel: 80, corteAutomatico: true, abrirCajon: true, imprimirArea: true, cargada: false };
+const POR_DEFECTO = { anchoPapel: 80, corteAutomatico: true, abrirCajon: true, imprimirArea: true, claridadTicket: 'normal', cargada: false };
 
 // Cómo imprime la caja del empleado (viene de Cajas → Impresión). "cargada" es true cuando ya llegó del servidor.
 export function useImpresion() {

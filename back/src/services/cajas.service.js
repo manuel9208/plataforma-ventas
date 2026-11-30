@@ -73,6 +73,7 @@ export async function actualizar(actor, id, datos, ip) {
       if (datos.corteAutomatico !== undefined) campos.corte_automatico = datos.corteAutomatico;
       if (datos.abrirCajon !== undefined) campos.abrir_cajon = datos.abrirCajon;
       if (datos.imprimirArea !== undefined) campos.imprimir_area = datos.imprimirArea;
+      if (datos.claridadTicket !== undefined) campos.claridad_ticket = datos.claridadTicket;
 
       if (datos.activo === false && antesFila.activo) {
         if (antesFila.turno_abierto) {

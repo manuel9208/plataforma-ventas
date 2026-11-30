@@ -2,7 +2,7 @@ import { exigirEmpresa } from '../utils/tenant.js';
 
 const COLUMNAS = `
   c.id, c.sucursal_id, s.nombre AS sucursal_nombre, c.nombre, c.activo,
-  c.ancho_papel, c.corte_automatico, c.abrir_cajon, c.imprimir_area,
+  c.ancho_papel, c.corte_automatico, c.abrir_cajon, c.imprimir_area, c.claridad_ticket,
   (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'nombre', u.nombre) ORDER BY u.nombre), '[]'::json)
      FROM caja_usuarios cu
      JOIN usuarios u ON u.id = cu.usuario_id AND u.empresa_id = cu.empresa_id
@@ -18,7 +18,7 @@ const FROM = `
   JOIN sucursales s ON s.id = c.sucursal_id AND s.empresa_id = c.empresa_id
   WHERE c.empresa_id = $1 AND c.sucursal_id = ANY($2::bigint[])`;
 
-const EDITABLES = new Set(['nombre', 'activo', 'ancho_papel', 'corte_automatico', 'abrir_cajon', 'imprimir_area']);
+const EDITABLES = new Set(['nombre', 'activo', 'ancho_papel', 'corte_automatico', 'abrir_cajon', 'imprimir_area', 'claridad_ticket']);
 
 export async function listar(db, empresaId, sucursales, { sucursalId, activo }) {
   exigirEmpresa(empresaId);
@@ -123,7 +123,7 @@ export async function quitarAsignacion(db, empresaId, usuarioId) {
 export async function impresionDeUsuario(db, empresaId, usuarioId) {
   exigirEmpresa(empresaId);
   const r = await db.query(
-    `SELECT c.ancho_papel, c.corte_automatico, c.abrir_cajon, c.imprimir_area
+    `SELECT c.ancho_papel, c.corte_automatico, c.abrir_cajon, c.imprimir_area, c.claridad_ticket
      FROM caja_usuarios cu
      JOIN cajas c ON c.id = cu.caja_id AND c.empresa_id = cu.empresa_id
      WHERE cu.empresa_id = $1 AND cu.usuario_id = $2`,

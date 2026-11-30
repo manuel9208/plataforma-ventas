@@ -22,6 +22,25 @@ const CONEXIONES = [
 ];
 const IP = /^\d{1,3}(\.\d{1,3}){3}$/;
 
+// Mismos ids que CORTES_TICKET y CLARIDADES_TICKET de shared/calculos/escpos.js
+const CORTES = [
+  { id: 'normal', nombre: 'Normal' },
+  { id: 'alternativo', nombre: 'Alternativo' },
+  { id: 'antiguo', nombre: 'Antiguo' },
+];
+const CLARIDADES_EQUIPO = [
+  { id: 'caja', nombre: 'Igual que la caja' },
+  { id: 'normal', nombre: 'Normal' },
+  { id: 'fuerte', nombre: 'Fuerte' },
+  { id: 'maxima', nombre: 'Máxima' },
+];
+const AYUDA_CLARIDAD = {
+  caja: 'Usa la claridad configurada en Cajas → Impresión.',
+  normal: 'Como sale de fábrica.',
+  fuerte: 'Letra más oscura. Úsala si el ticket se ve claro.',
+  maxima: 'Lo más oscuro posible. Imprime un poco más lento.',
+};
+
 // Cómo imprime ESTA computadora (se guarda en el navegador de este equipo)
 export default function ModalImpresoraEquipo({ onCerrar }) {
   const { empresa } = useAuth();
@@ -75,7 +94,10 @@ export default function ModalImpresoraEquipo({ onCerrar }) {
     setProbando(true);
     guardarConfigImpresora(cfg);
     const r = await imprimirDocumentos([
-      ticketPrueba({ ancho: impresion.anchoPapel, empresa: empresa.nombre, corte: impresion.corteAutomatico, abrirCajon: impresion.abrirCajon }),
+      {
+        ...ticketPrueba({ ancho: impresion.anchoPapel, empresa: empresa.nombre, corte: impresion.corteAutomatico, abrirCajon: impresion.abrirCajon }),
+        claridad: impresion.claridadTicket,
+      },
     ]);
     setMensaje(
       r.aviso ?? (r.via === 'puente' ? 'Enviado a la impresora. Revisa que haya salido bien (si tu caja abre cajón, debe abrirse).' : 'Se abrió la impresión del navegador.')
@@ -224,12 +246,30 @@ export default function ModalImpresoraEquipo({ onCerrar }) {
         )}
 
         <Plegable titulo="Opciones avanzadas" abiertaInicial={false}>
-          <Interruptor
-            etiqueta="Imprimir acentos y la letra ñ"
-            descripcion="Apágalo solo si en la prueba salen símbolos raros en lugar de acentos."
-            valor={cfg.acentos}
-            onCambiar={(acentos) => setCfg((c) => ({ ...c, acentos }))}
-          />
+          <div className="space-y-5">
+            {cfg.via === 'puente' && (
+              <div>
+                <p className="text-sm font-medium text-neutral-600 mb-2">Tipo de corte</p>
+                <Segmentos opciones={CORTES} valor={cfg.tipoCorte} onCambio={(tipoCorte) => setCfg((c) => ({ ...c, tipoCorte }))} />
+                <p className="mt-2 text-xs text-neutral-500">
+                  Si el papel no se corta o sale un símbolo raro al final, prueba otro tipo y toca "Imprimir prueba".
+                </p>
+              </div>
+            )}
+
+            <div>
+              <p className="text-sm font-medium text-neutral-600 mb-2">Claridad del ticket en esta computadora</p>
+              <Segmentos opciones={CLARIDADES_EQUIPO} valor={cfg.claridad} onCambio={(claridad) => setCfg((c) => ({ ...c, claridad }))} />
+              <p className="mt-2 text-xs text-neutral-500">{AYUDA_CLARIDAD[cfg.claridad] ?? AYUDA_CLARIDAD.caja}</p>
+            </div>
+
+            <Interruptor
+              etiqueta="Imprimir acentos y la letra ñ"
+              descripcion="Apágalo solo si en la prueba salen símbolos raros en lugar de acentos."
+              valor={cfg.acentos}
+              onCambiar={(acentos) => setCfg((c) => ({ ...c, acentos }))}
+            />
+          </div>
         </Plegable>
 
         <div className="rounded-2xl bg-[#faf8f3] border border-[var(--c-borde)] p-4 space-y-3">

@@ -39,3 +39,7 @@ export const verAnalisis = asyncHandler(async (req, res) => {
 export const verCobrosAnteriores = asyncHandler(async (req, res) => {
   res.json(await ventas.cobrosAnteriores(req.usuario, req.datos.query));
 });
+
+export const verMovimiento = asyncHandler(async (req, res) => {
+  res.json(await ventas.movimiento(req.usuario, req.empresa, req.datos.query));
+});

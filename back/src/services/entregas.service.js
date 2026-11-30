@@ -25,15 +25,30 @@ const noGlobal = (actor) => {
 
 const limitar = limitarIntentos;
 
-async function verificarPinCliente(empresaId, ventaId, hash, pin) {
-  if (!hash) throw new ErrorHttp(409, 'Esta nota no tiene PIN. Pide la autorización de un encargado.');
-  const clave = `entrega:${ventaId}`;
-  await limitar(empresaId, clave, 'Demasiados intentos con el PIN de esta nota. Pide la autorización de un encargado.');
-  if (!(await verificarPin(pin, hash))) {
-    await intentosRepo.registrarFallo(pool, empresaId, clave, '');
-    throw new ErrorHttp(403, 'PIN incorrecto');
+// El PIN propio del cliente vale para todas sus notas. El PIN al azar de la nota sigue valiendo (tickets anteriores).
+// Los intentos se cuentan por nota y también por cliente: así nadie suma intentos probando en varias notas.
+// Devuelve qué PIN se usó ('cliente' o 'nota'), solo para la bitácora.
+async function verificarPinCliente(empresaId, nota, pin) {
+  if (!nota.cliente_pin_hash && !nota.pin_entrega_hash) {
+    throw new ErrorHttp(409, 'Esta nota no tiene PIN. Pide la autorización de un encargado.');
   }
-  await intentosRepo.limpiarFallos(pool, empresaId, clave);
+  const claveNota = `entrega:${nota.id}`;
+  const claveCliente = nota.cliente_id ? `pin_cliente:${nota.cliente_id}` : null;
+  const claves = claveCliente ? [claveNota, claveCliente] : [claveNota];
+  for (const clave of claves) {
+    await limitar(empresaId, clave, 'Demasiados intentos con el PIN. Pide la autorización de un encargado.');
+  }
+
+  if (nota.cliente_pin_hash && (await verificarPin(pin, nota.cliente_pin_hash))) {
+    for (const clave of claves) await intentosRepo.limpiarFallos(pool, empresaId, clave);
+    return 'cliente';
+  }
+  if (nota.pin_entrega_hash && (await verificarPin(pin, nota.pin_entrega_hash))) {
+    await intentosRepo.limpiarFallos(pool, empresaId, claveNota);
+    return 'nota';
+  }
+  for (const clave of claves) await intentosRepo.registrarFallo(pool, empresaId, clave, '');
+  throw new ErrorHttp(403, 'PIN incorrecto');
 }
 
 // La autorización de un encargado vive en autorizacion.service.js (la usan entregas, cancelaciones y reembolsos)
@@ -87,6 +102,7 @@ export async function entregar(actor, ventaId, datos, ip) {
   const config = await configRepo.cargarConfig(pool, e, nota.sucursal_id);
   let metodo;
   let autorizo = null;
+  let pinUsado = null;
   if (datos.autorizacion) {
     autorizo = await verificarAutorizacion(actor, nota.sucursal_id, datos.autorizacion);
     metodo = 'autorizacion';
@@ -94,7 +110,7 @@ export async function entregar(actor, ventaId, datos, ip) {
     metodo = 'sin_pin';
   } else {
     if (!datos.pin) throw new ErrorHttp(400, 'Pide el PIN al cliente');
-    await verificarPinCliente(e, ventaId, nota.pin_entrega_hash, datos.pin);
+    pinUsado = await verificarPinCliente(e, nota, datos.pin);
     metodo = 'pin';
   }
 
@@ -167,6 +183,7 @@ export async function entregar(actor, ventaId, datos, ip) {
       despues: {
         entregaId: datos.id,
         metodo,
+        pinUsado,
         articulos: datos.partidaIds.length,
         recoge: datos.recoge ?? null,
         autorizadoPor: autorizo?.id ?? null,

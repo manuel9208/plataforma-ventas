@@ -43,7 +43,7 @@ export default function BotonesImpresion({ venta = null, esCopia = false, armar 
   const imprimir = async () => {
     setAviso('');
     setImprimiendo(true);
-    const r = await imprimirDocumentos(construir());
+    const r = await imprimirDocumentos(construir(), { claridad: impresion.claridadTicket });
     if (r.aviso) setAviso(r.aviso);
     setImpreso(r.via === 'puente' && !r.aviso);
     setImprimiendo(false);

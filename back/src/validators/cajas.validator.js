@@ -25,6 +25,8 @@ export const actualizarBody = z
     corteAutomatico: z.boolean().optional(),
     abrirCajon: z.boolean().optional(),
     imprimirArea: z.boolean().optional(),
+    // Misma lista que el CHECK de la tabla cajas y que CLARIDADES_TICKET de escpos.js
+    claridadTicket: z.enum(['normal', 'fuerte', 'maxima']).optional(),
   })
   .strict();
 

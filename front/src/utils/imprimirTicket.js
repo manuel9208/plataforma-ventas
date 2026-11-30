@@ -21,8 +21,10 @@ export const formatoTicket = (moneda) => ({
 const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
 // Impresión del navegador. Cada columna mide 1.5 mm: 32 columnas = 48 mm (papel de 58) y 48 columnas = 72 mm (papel de 80).
-function imprimirEnNavegador(lista) {
+function imprimirEnNavegador(lista, { claridad = 'normal' } = {}) {
   const { ancho, columnas } = lista[0];
+  // El navegador no recibe comandos de la impresora: con letra gruesa la térmica imprime más oscuro
+  const peso = claridad && claridad !== 'normal' ? 'bold' : 'normal';
 
   const cuerpo = lista
     .map(
@@ -36,7 +38,7 @@ function imprimirEnNavegador(lista) {
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Ticket</title><style>
 @page { size: ${ancho}mm auto; margin: 0; }
 html, body { margin: 0; padding: 0; background: #fff; }
-body { width: ${ancho}mm; font-family: 'Courier New', Courier, monospace; font-size: 9.45px; line-height: 1.25; color: #000; }
+body { width: ${ancho}mm; font-family: 'Courier New', Courier, monospace; font-size: 9.45px; line-height: 1.25; color: #000; font-weight: ${peso}; }
 section { width: ${columnas}ch; margin: 0 auto; padding: 2mm 0 6mm; page-break-after: always; }
 section:last-child { page-break-after: auto; }
 .r { white-space: pre; }
@@ -61,20 +63,26 @@ section:last-child { page-break-after: auto; }
 // Imprime uno o varios documentos con lo que esta computadora tenga configurado:
 // el programa de la caja (corta el papel y abre el cajón) o el navegador. Si el programa falla, usa el navegador.
 // Devuelve { via: 'puente' | 'navegador' | 'ninguna', aviso? }
-export async function imprimirDocumentos(docs) {
-  const lista = docs.filter(Boolean);
+// opciones.claridad: la de la caja (Cajas → Impresión). Si un documento trae la suya, manda la del documento.
+export async function imprimirDocumentos(docs, { claridad = 'normal' } = {}) {
+  const lista = docs.filter(Boolean).map((d) => ({ claridad, ...d }));
   if (!lista.length) return { via: 'ninguna' };
 
   const cfg = leerConfigImpresora();
+  // La claridad elegida en esta computadora manda sobre la de la caja. "caja" = usar la que trae cada ticket.
+  const claridadEquipo = cfg.claridad && cfg.claridad !== 'caja' ? cfg.claridad : undefined;
+  const claridadNavegador = claridadEquipo ?? lista[0].claridad;
+
   if (cfg.via === 'puente') {
     try {
-      await enviarAlPuente(bytesABase64(documentosAEscPos(lista, { acentos: cfg.acentos })), cfg.destino);
+      const bytes = documentosAEscPos(lista, { acentos: cfg.acentos, claridad: claridadEquipo, tipoCorte: cfg.tipoCorte });
+      await enviarAlPuente(bytesABase64(bytes), cfg.destino);
       return { via: 'puente' };
     } catch (e) {
-      imprimirEnNavegador(lista);
+      imprimirEnNavegador(lista, { claridad: claridadNavegador });
       return { via: 'navegador', aviso: `No se pudo imprimir con el programa de la caja (${e.message}). Se abrió la impresión del navegador.` };
     }
   }
-  imprimirEnNavegador(lista);
+  imprimirEnNavegador(lista, { claridad: claridadNavegador });
   return { via: 'navegador' };
 }

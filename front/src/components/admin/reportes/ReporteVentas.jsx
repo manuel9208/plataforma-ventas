@@ -10,6 +10,7 @@ import CobrosAnteriores from './CobrosAnteriores.jsx';
 import EstadisticasVentas from './EstadisticasVentas.jsx';
 import ConsumoVentas from './ConsumoVentas.jsx';
 import AnalisisVentas from './AnalisisVentas.jsx';
+import MovimientoPeriodo from './MovimientoPeriodo.jsx';
 import DetalleVentaReporte from './DetalleVentaReporte.jsx';
 import ModalColumnas from './ModalColumnas.jsx';
 import BotonesExportar from './BotonesExportar.jsx';
@@ -59,6 +60,7 @@ export default function ReporteVentas() {
           <TarjetasResumen cifras={d.cifras} />
           <DesgloseReporte cifras={d.cifras} esLimpieza={esLimpieza} />
           {d.porSucursal.length > 1 && <TotalesPorSucursal porSucursal={d.porSucursal} />}
+          {esLimpieza && r.f.giro !== 'productos' && <MovimientoPeriodo consulta={r.consultaAnalisis} onAbrir={setAbierta} />}
           <TablaReporte
             columnas={col.columnas}
             filas={d.datos}

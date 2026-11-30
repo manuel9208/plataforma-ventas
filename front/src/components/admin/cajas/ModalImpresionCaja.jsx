@@ -13,10 +13,23 @@ const ANCHOS = [
   { id: '80', nombre: '80 mm' },
 ];
 
+const CLARIDADES = [
+  { id: 'normal', nombre: 'Normal' },
+  { id: 'fuerte', nombre: 'Fuerte' },
+  { id: 'maxima', nombre: 'Máxima' },
+];
+
+const AYUDA_CLARIDAD = {
+  normal: 'Como sale de fábrica.',
+  fuerte: 'Letra más oscura. Úsala si el ticket se ve claro o se borra pronto.',
+  maxima: 'Lo más oscuro posible. Imprime un poco más lento.',
+};
+
 // caja: la caja a configurar · onGuardar(datos) guarda los cambios
 export default function ModalImpresionCaja({ caja, onGuardar, onCerrar }) {
   const { empresa } = useAuth();
   const [ancho, setAncho] = useState(String(caja.anchoPapel));
+  const [claridad, setClaridad] = useState(caja.claridadTicket ?? 'normal');
   const [corte, setCorte] = useState(caja.corteAutomatico);
   const [cajon, setCajon] = useState(caja.abrirCajon);
   const [area, setArea] = useState(caja.imprimirArea);
@@ -27,7 +40,7 @@ export default function ModalImpresionCaja({ caja, onGuardar, onCerrar }) {
     setGuardando(true);
     setError('');
     try {
-      await onGuardar({ anchoPapel: Number(ancho), corteAutomatico: corte, abrirCajon: cajon, imprimirArea: area });
+      await onGuardar({ anchoPapel: Number(ancho), claridadTicket: claridad, corteAutomatico: corte, abrirCajon: cajon, imprimirArea: area });
       onCerrar();
     } catch (e) {
       setError(e.message);
@@ -36,8 +49,9 @@ export default function ModalImpresionCaja({ caja, onGuardar, onCerrar }) {
     }
   };
 
+  // La claridad viaja dentro del documento; el generador de comandos la aplica
   const probar = () =>
-    imprimirDocumentos([ticketPrueba({ ancho: Number(ancho), empresa: empresa.nombre, corte, abrirCajon: cajon })]);
+    imprimirDocumentos([{ ...ticketPrueba({ ancho: Number(ancho), empresa: empresa.nombre, corte, abrirCajon: cajon }), claridad }]);
 
   return (
     <Modal
@@ -61,6 +75,12 @@ export default function ModalImpresionCaja({ caja, onGuardar, onCerrar }) {
           <Segmentos opciones={ANCHOS} valor={ancho} onCambio={setAncho} />
         </div>
 
+        <div>
+          <p className="text-sm font-medium text-neutral-600 mb-2">Claridad del ticket</p>
+          <Segmentos opciones={CLARIDADES} valor={claridad} onCambio={setClaridad} />
+          <p className="mt-2 text-xs text-neutral-500">{AYUDA_CLARIDAD[claridad]}</p>
+        </div>
+
         <div className="space-y-3">
           <Interruptor etiqueta="Cortar el papel al terminar" valor={corte} onCambiar={setCorte} />
           <Interruptor etiqueta="Abrir el cajón con pagos en efectivo" valor={cajon} onCambiar={setCajon} />
@@ -81,7 +101,9 @@ export default function ModalImpresionCaja({ caja, onGuardar, onCerrar }) {
           <Boton compacto variante="secundario" onClick={probar}>
             Imprimir prueba
           </Boton>
-          <p className="text-xs text-neutral-400">El corte y el cajón se activan cuando esté instalado el programa de impresión de la caja.</p>
+          <p className="text-xs text-neutral-400">
+            El corte, el cajón y la claridad solo funcionan con el programa de impresión de la caja. Si con "Fuerte" o "Máxima" salen símbolos raros al inicio, regresa a "Normal".
+          </p>
         </div>
 
         <MensajeError error={error} />

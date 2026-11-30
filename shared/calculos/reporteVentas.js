@@ -95,3 +95,13 @@ export function describirPago(p = {}, dinero = (v) => String(v)) {
     .map((k) => `${ETIQUETA_FORMA_PAGO[k]} ${dinero(p[k])}`);
   return `Mixto: ${partes.join(' · ')}`;
 }
+
+// Pestañas del bloque "Movimiento del periodo". Las usan el servidor (validar), la pantalla, el PDF y el Excel.
+export const PESTANAS_MOVIMIENTO = [
+  { id: 'todas', etiqueta: 'Todas', ayuda: 'Todo lo que se levantó, se entregó o debía entregarse en el periodo.' },
+  { id: 'nuevas_liquidadas', etiqueta: 'Nuevas pagadas', ayuda: 'Se levantaron en el periodo y se pagaron completas al dejarlas.' },
+  { id: 'nuevas_saldo', etiqueta: 'Nuevas con saldo', ayuda: 'Se levantaron en el periodo con anticipo o sin pago.' },
+  { id: 'entregadas_cobradas', etiqueta: 'Entregadas y cobradas', ayuda: 'Se entregaron en el periodo y el saldo se cobró al recoger.' },
+  { id: 'entregadas_pagadas', etiqueta: 'Entregadas ya pagadas', ayuda: 'Se entregaron en el periodo y ya estaban pagadas.' },
+  { id: 'vencidas', etiqueta: 'Debían entregarse', ayuda: 'Su fecha de entrega cayó en el periodo y no se entregaron en él.' },
+];

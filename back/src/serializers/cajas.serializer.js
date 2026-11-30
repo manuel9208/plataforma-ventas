@@ -8,6 +8,7 @@ export const caja = (f) => ({
   corteAutomatico: f.corte_automatico,
   abrirCajon: f.abrir_cajon,
   imprimirArea: f.imprimir_area,
+  claridadTicket: f.claridad_ticket ?? 'normal',
   usuarios: f.usuarios,
   turnoAbierto: f.turno_abierto ? { usuario: f.turno_abierto.usuario, desde: f.turno_abierto.desde } : null,
 });
@@ -20,4 +21,5 @@ export const impresionCaja = (f) => ({
   corteAutomatico: f?.corte_automatico ?? true,
   abrirCajon: f?.abrir_cajon ?? true,
   imprimirArea: f?.imprimir_area ?? true,
+  claridadTicket: f?.claridad_ticket ?? 'normal',
 });

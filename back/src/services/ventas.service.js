@@ -447,8 +447,16 @@ export async function crear(actor, datos, ip) {
       // Los artículos del cliente quedan guardados para su próxima visita (si falla, el cobro no se detiene)
       if (clienteId && servicios.length) await guardarArticulosDeCliente(db, e, clienteId, serviciosBase);
 
-      const conPin = servicios.length > 0 && config.pinEntregaActivo;
+      // Cliente con PIN propio: ese PIN sirve para recoger la nota y no se genera uno al azar.
+      // Sin PIN propio se imprime uno al azar, como siempre.
+      const pinCliente = clienteId ? await clientesRepo.pinDeCliente(db, e, clienteId) : null;
+      const usaPinPropio = servicios.length > 0 && config.pinEntregaActivo && Boolean(pinCliente?.pin_hash);
+      const conPin = servicios.length > 0 && config.pinEntregaActivo && !usaPinPropio;
       if (servicios.length) await notasRepo.marcarNota(db, e, datos.id, conPin ? pinHash : null, financiada);
+
+      // Cliente sin PIN propio: el PIN del ticket queda también como su PIN para entrar a "Mi cuenta",
+      // hasta que él lo cambie. Solo se guarda si su ficha no tiene PIN (si dos cajeros cobran a la vez, gana uno).
+      const pinAsignadoCliente = conPin && clienteId ? await clientesRepo.guardarPin(db, e, clienteId, pinHash, false) : false;
 
       await repo.insertarPagos(db, e, { id: datos.id, turnoId: t.id, cajaId: t.caja_id, usuarioId: actor.id }, pagos);
 
@@ -488,6 +496,8 @@ export async function crear(actor, datos, ip) {
           porCotizar: servicios.filter((s) => s.porCotizar).length,
           articulos: grupos.length,
           pinEmitido: conPin,
+          pinPropio: usaPinPropio,
+          pinAsignadoCliente,
           financiada,
           descuentos: aplicadas,
           descuentoManual: datos.descuentos ? { motivo: datos.descuentos.motivo, autorizadoPor: autorizo.id } : null,
@@ -498,7 +508,7 @@ export async function crear(actor, datos, ip) {
         ip,
       });
 
-      return { ...(await cargarVenta(db, e, datos.id)), repetida: false, pinEntrega: conPin ? pin : null, puntos, cupon: conCupon ? { codigo: conCupon.cupon.codigo, descuento: conCupon.cupon.descuento } : null };
+      return { ...(await cargarVenta(db, e, datos.id)), repetida: false, pinEntrega: conPin ? pin : null, pinPropio: usaPinPropio, puntos, cupon: conCupon ? { codigo: conCupon.cupon.codigo, descuento: conCupon.cupon.descuento } : null };
     });
   } catch (err) {
     // Dos envíos simultáneos con el mismo id: gana uno, el otro recibe la misma venta

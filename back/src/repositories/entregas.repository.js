@@ -10,10 +10,12 @@ export async function buscarEntrega(db, empresaId, id) {
 export async function datosParaEntrega(db, empresaId, ventaId, sucursales) {
   exigirEmpresa(empresaId);
   const r = await db.query(
-    `SELECT v.id, v.sucursal_id, v.total, v.tiene_servicios, v.pin_entrega_hash,
+    `SELECT v.id, v.sucursal_id, v.cliente_id, v.total, v.tiene_servicios, v.pin_entrega_hash,
+            c.pin_hash AS cliente_pin_hash,
             v.cancelado, v.ajustado, v.retenido, v.reembolsado,
             (SELECT COALESCE(sum(p.monto), 0) FROM venta_pagos p WHERE p.empresa_id = v.empresa_id AND p.venta_id = v.id) AS pagado
      FROM ventas v
+     LEFT JOIN clientes c ON c.id = v.cliente_id AND c.empresa_id = v.empresa_id AND c.activo
      WHERE v.empresa_id = $1 AND v.id = $2 AND v.sucursal_id = ANY($3::bigint[])`,
     [empresaId, ventaId, sucursales]
   );

@@ -1583,3 +1583,12 @@ CREATE TABLE IF NOT EXISTS venta_adiciones (
 CREATE INDEX IF NOT EXISTS idx_venta_adiciones_venta ON venta_adiciones (empresa_id, venta_id);
 ALTER TABLE venta_partidas ADD COLUMN IF NOT EXISTS adicion_id UUID REFERENCES venta_adiciones(id);
 CREATE INDEX IF NOT EXISTS idx_venta_partidas_adicion ON venta_partidas (empresa_id, adicion_id) WHERE adicion_id IS NOT NULL;
+
+-- ============ BLOQUE 48: CLARIDAD DEL TICKET POR CAJA ============
+ALTER TABLE cajas ADD COLUMN IF NOT EXISTS claridad_ticket TEXT NOT NULL DEFAULT 'normal' CHECK (claridad_ticket IN ('normal', 'fuerte', 'maxima'));
+
+-- ============ BLOQUE 49: DENSIDAD DE IMPRESION POR CAJA ============
+ALTER TABLE cajas ADD COLUMN IF NOT EXISTS densidad_impresion TEXT NOT NULL DEFAULT 'normal' CHECK (densidad_impresion IN ('normal', 'oscura', 'muy_oscura'));
+
+-- ============ BLOQUE 50: CLARIDAD DEL TICKET POR CAJA ============
+ALTER TABLE cajas ADD COLUMN IF NOT EXISTS claridad_ticket TEXT NOT NULL DEFAULT 'normal' CHECK (claridad_ticket IN ('normal', 'fuerte', 'maxima'));

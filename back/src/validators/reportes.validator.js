@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { COLUMNAS_REPORTE, ESTADOS_REPORTE, GIROS_REPORTE, ORDENES_REPORTE, TIPOS_PERIODO, validarRango } from '@plataforma/calculos';
+import { COLUMNAS_REPORTE, ESTADOS_REPORTE, GIROS_REPORTE, ORDENES_REPORTE, PESTANAS_MOVIMIENTO, TIPOS_PERIODO, validarRango } from '@plataforma/calculos';
 import { fecha } from './comunes.validator.js';
 
 const filtros = z.object({
@@ -79,4 +79,10 @@ export const exportarQuery = filtros
   // Cobros de notas de días anteriores: mismos filtros, con páginas; van del cobro más reciente al más viejo
 export const cobrosAnterioresQuery = filtros
   .omit({ orden: true, direccion: true })
+  .refine(rangoOk, rangoError);
+
+// Movimiento del periodo: mismos filtros, con su pestaña y sus páginas (el estado de la tabla no aplica)
+export const movimientoQuery = filtros
+  .omit({ orden: true, direccion: true, estado: true })
+  .extend({ pestana: z.enum(PESTANAS_MOVIMIENTO.map((p) => p.id)).default('todas') })
   .refine(rangoOk, rangoError);
