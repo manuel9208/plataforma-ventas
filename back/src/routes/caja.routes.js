@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { validar } from '../middlewares/validar.js';
 import { requerirPermiso } from '../middlewares/requerirPermiso.js';
 import { catalogoQuery, escanearQuery, sugerenciasQuery, crearVentaBody, canjeQuery } from '../validators/ventas.validator.js';
-import { idParams, listaQuery, cobrarBody, estadoBody, correccionBody, cotizacionBody } from '../validators/notas.validator.js';
+import { idParams, listaQuery, cobrarBody, estadoBody, correccionBody, cotizacionBody, pagoParams, corregirPagoBody } from '../validators/notas.validator.js';
 import * as ctrl from '../controllers/caja.controller.js';
 import * as ctrlServicios from '../controllers/cajaServicios.controller.js';
 import * as ctrlNotas from '../controllers/notas.controller.js';
@@ -40,6 +40,7 @@ router.post('/ventas/:id/devoluciones', validar({ params: idParams, body: devolv
 router.get('/notas', validar({ query: listaQuery }), ctrlNotas.listar);
 router.get('/notas/:id', validar({ params: idParams }), ctrlNotas.obtener);
 router.post('/notas/:id/cobros', validar({ params: idParams, body: cobrarBody }), ctrlNotas.cobrar);
+router.post('/notas/:id/pagos/:pagoId/corregir', validar({ params: pagoParams, body: corregirPagoBody }), ctrlNotas.corregirPago);
 router.post('/notas/:id/copia', validar({ params: idParams }), ctrlNotas.copia);
 router.patch('/notas/:id/estado', validar({ params: idParams, body: estadoBody }), ctrlNotas.cambiarEstado);
 router.patch('/notas/:id/correccion', validar({ params: idParams, body: correccionBody }), ctrlNotas.corregir);

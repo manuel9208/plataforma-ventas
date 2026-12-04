@@ -156,8 +156,10 @@ export async function obtener(db, empresaId, sucursales, id) {
 export async function listarPagosConQuien(db, empresaId, ventaId) {
   exigirEmpresa(empresaId);
   const r = await db.query(
-    `SELECT p.forma, p.monto, p.recibido, p.cambio, p.referencia, p.creado_en,
-            u.nombre AS cobro, ru.nivel_jerarquico AS cobro_nivel, cj.nombre AS caja, p.turno_id
+    `SELECT p.id, p.forma, p.monto, p.recibido, p.cambio, p.referencia, p.creado_en,
+            u.nombre AS cobro, ru.nivel_jerarquico AS cobro_nivel, cj.nombre AS caja, p.turno_id,
+            p.correccion_de_pago_id, p.correccion_motivo,
+            EXISTS (SELECT 1 FROM venta_pagos k WHERE k.empresa_id = p.empresa_id AND k.correccion_de_pago_id = p.id) AS corregido
      FROM venta_pagos p
      JOIN usuarios u ON u.id = p.usuario_id AND u.empresa_id = p.empresa_id
      JOIN roles ru ON ru.id = u.rol_id AND ru.empresa_id = u.empresa_id
@@ -411,4 +413,33 @@ export async function sumarTotalesVenta(db, empresaId, ventaId, { total, subtota
     `UPDATE ventas SET total = total + $3, subtotal = subtotal + $4, iva = iva + $5 WHERE empresa_id = $1 AND id = $2`,
     [empresaId, ventaId, total, subtotal, iva]
   );
+}
+
+// ---------- Corrección de forma de pago ----------
+// Bloquea el pago para que dos correcciones a la vez no choquen
+export async function bloquearPago(db, empresaId, ventaId, pagoId) {
+  exigirEmpresa(empresaId);
+  const r = await db.query(
+    `SELECT p.id, p.forma, p.monto, p.turno_id, p.correccion_de_pago_id,
+            EXISTS (SELECT 1 FROM venta_pagos k WHERE k.empresa_id = p.empresa_id AND k.correccion_de_pago_id = p.id) AS corregido
+     FROM venta_pagos p
+     WHERE p.empresa_id = $1 AND p.venta_id = $2 AND p.id = $3
+     FOR UPDATE OF p`,
+    [empresaId, ventaId, pagoId]
+  );
+  return r.rows[0] || null;
+}
+
+// Dos movimientos en el turno de quien corrige: −monto en la forma original y +monto en la nueva
+export async function insertarCorreccionPago(db, empresaId, c, movimientos) {
+  exigirEmpresa(empresaId);
+  for (const m of movimientos) {
+    await db.query(
+      `INSERT INTO venta_pagos
+         (empresa_id, venta_id, turno_id, caja_id, usuario_id, forma, monto, recibido, cambio, referencia,
+          correccion_de_pago_id, correccion_motivo)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 0, $8, $9, $10)`,
+      [empresaId, c.ventaId, c.turnoId, c.cajaId, c.usuarioId, m.forma, m.monto, m.referencia, c.pagoId, c.motivo]
+    );
+  }
 }

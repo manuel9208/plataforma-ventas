@@ -9,10 +9,18 @@ import { formatearMoneda } from '../../utils/formato.js';
 import Modal from '../shared/Modal.jsx';
 import Boton from '../shared/Boton.jsx';
 import Campo from '../shared/Campo.jsx';
+import Segmentos from '../shared/Segmentos.jsx';
 import MensajeError from '../shared/MensajeError.jsx';
 import CamposAutorizacion from './CamposAutorizacion.jsx';
 import CamposDevolucion from './CamposDevolucion.jsx';
 import { PENDIENTE, dosDecimales, sumar } from './ajustes.js';
+
+// Cuánto se le regresa al cliente. Lo que no se devuelve queda como cargo por cancelación.
+const OPCIONES_DEVOLVER = [
+  { id: 'todo', nombre: 'Todo lo pagado' },
+  { id: 'otra', nombre: 'Otra cantidad' },
+  { id: 'nada', nombre: 'Nada' },
+];
 
 // Cancela servicios En espera (con sus extras) y/o devuelve productos. El servidor recalcula todo.
 export default function ModalCancelar({ nota, onListo, onCerrar }) {
@@ -24,7 +32,8 @@ export default function ModalCancelar({ nota, onListo, onCerrar }) {
   const productos = nota.productos.filter((p) => !p.devuelto);
 
   const [elegidos, setElegidos] = useState([]);
-  const [devolverTexto, setDevolverTexto] = useState(null); // null = se devuelve todo lo posible
+  const [modo, setModo] = useState('todo'); // todo | otra | nada
+  const [montoTexto, setMontoTexto] = useState('');
   const [forma, setForma] = useState('efectivo');
   const [referencia, setReferencia] = useState('');
   const [motivo, setMotivo] = useState('');
@@ -34,29 +43,53 @@ export default function ModalCancelar({ nota, onListo, onCerrar }) {
   // El id se reutiliza si hay que reintentar: así nunca se cancela dos veces
   const idOperacion = useRef(nuevoUuid());
 
+  // Al cambiar lo elegido, el monto vuelve a "todo lo pagado"
   const alternar = (id) => {
-    setDevolverTexto(null);
+    setModo('todo');
+    setMontoTexto('');
     setElegidos((e) => (e.includes(id) ? e.filter((x) => x !== id) : [...e, id]));
   };
 
-  const { plan, problema } = useMemo(() => {
-    if (!elegidos.length) return { plan: null, problema: '' };
-    const sumaServicios = sumar(servicios.filter((s) => elegidos.includes(s.partidaId)).flatMap((s) => [s.total, ...s.extras.map((x) => x.total)]));
-    const sumaProductos = sumar(productos.filter((p) => elegidos.includes(p.partidaId)).map((p) => p.total));
+  // maximo: lo que se cancela y el tope (lo que el cliente pagó por eso). plan: con el monto elegido.
+  // El campo de monto NUNCA desaparece por un monto inválido: el error se muestra debajo del campo.
+  const { maximo, plan, problema, errorMonto } = useMemo(() => {
+    const vacio = { maximo: null, plan: null, problema: '', errorMonto: '' };
+    if (!elegidos.length) return vacio;
+    const valores = {
+      servicios: sumar(servicios.filter((s) => elegidos.includes(s.partidaId)).flatMap((s) => [s.total, ...s.extras.map((x) => x.total)])),
+      productos: sumar(productos.filter((p) => elegidos.includes(p.partidaId)).map((p) => p.total)),
+    };
+
+    let base;
     try {
-      const maximo = planCancelacion(nota.valores, { productos: sumaProductos, servicios: sumaServicios }, 0);
-      const quiere = devolverTexto === null ? maximo.tope : Number(devolverTexto);
-      if (Number.isNaN(quiere)) return { plan: { ...maximo, devuelto: 0 }, problema: 'Escribe un monto válido' };
-      return { plan: planCancelacion(nota.valores, { productos: sumaProductos, servicios: sumaServicios }, dosDecimales(quiere)), problema: '' };
+      base = planCancelacion(nota.valores, valores, 0);
     } catch (e) {
-      return { plan: null, problema: e.message };
+      return { ...vacio, problema: e.message };
+    }
+
+    let quiere = 0;
+    if (base.tope > 0 && modo === 'todo') quiere = base.tope;
+    if (base.tope > 0 && modo === 'otra') {
+      const texto = montoTexto.trim().replace(',', '.');
+      if (!texto) return { ...vacio, maximo: base, errorMonto: 'Escribe cuánto se le devuelve' };
+      const n = Number(texto);
+      if (!Number.isFinite(n) || n < 0) return { ...vacio, maximo: base, errorMonto: 'Escribe una cantidad válida' };
+      quiere = dosDecimales(n);
+      if (quiere > base.tope) {
+        return { ...vacio, maximo: base, errorMonto: `No puede ser más de ${dinero(base.tope)}: es lo que el cliente pagó por esto` };
+      }
+    }
+
+    try {
+      return { ...vacio, maximo: base, plan: planCancelacion(nota.valores, valores, quiere) };
+    } catch (e) {
+      return { ...vacio, maximo: base, errorMonto: e.message };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [elegidos, devolverTexto, nota]);
+  }, [elegidos, modo, montoTexto, nota]);
 
   const conDinero = !!plan && plan.devuelto > 0;
-  const completo =
-    !!plan && motivo.trim().length >= 3 && autorizacionLista(auth, puedeAutorizar) && !enviando;
+  const completo = !!plan && !errorMonto && motivo.trim().length >= 3 && autorizacionLista(auth, puedeAutorizar) && !enviando;
 
   const cancelar = async (e) => {
     e.preventDefault();
@@ -79,7 +112,7 @@ export default function ModalCancelar({ nota, onListo, onCerrar }) {
     }
   };
 
-  const vacio = !servicios.length && !productos.length;
+  const nadaQueCancelar = !servicios.length && !productos.length;
 
   return (
     <Modal
@@ -99,7 +132,7 @@ export default function ModalCancelar({ nota, onListo, onCerrar }) {
       }
     >
       <form id="form-cancelar" onSubmit={cancelar} className="space-y-5">
-        {vacio ? (
+        {nadaQueCancelar ? (
           <p className="text-neutral-500">No hay nada que cancelar. Un trabajo Listo o Entregado solo admite reembolso.</p>
         ) : (
           <>
@@ -133,32 +166,57 @@ export default function ModalCancelar({ nota, onListo, onCerrar }) {
               </div>
             </fieldset>
 
-            {plan && (
+            {maximo && (
               <div className="rounded-2xl bg-[#faf8f3] border border-[var(--c-borde)] p-4 space-y-3 text-sm">
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Se cancela</span>
-                  <span className="font-semibold">{dinero(plan.cancelado)}</span>
+                  <span className="font-semibold">{dinero(maximo.cancelado)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-neutral-600">El cliente tiene pagado de más</span>
-                  <span className="font-semibold">{dinero(plan.tope)}</span>
+                  <span className="text-neutral-600">El cliente pagó por esto</span>
+                  <span className="font-semibold">{dinero(maximo.tope)}</span>
                 </div>
-                {plan.tope > 0 ? (
+
+                {maximo.tope > 0 ? (
                   <>
-                    <Campo
-                      etiqueta="¿Cuánto se devuelve?"
-                      type="number"
-                      inputMode="decimal"
-                      step="0.01"
-                      min="0"
-                      max={plan.tope}
-                      value={devolverTexto ?? String(plan.tope)}
-                      onChange={(e) => setDevolverTexto(e.target.value)}
-                      ayuda={plan.retenido > 0 ? `Quedan ${dinero(plan.retenido)} retenidos por el trabajo ya hecho.` : 'Se devuelve todo lo pagado.'}
-                    />
+                    <div className="space-y-2">
+                      <p className="font-medium text-neutral-700">¿Cuánto se le devuelve?</p>
+                      <Segmentos opciones={OPCIONES_DEVOLVER} valor={modo} onCambio={setModo} />
+                    </div>
+
+                    {modo === 'otra' && (
+                      <Campo
+                        etiqueta="Cantidad a devolver"
+                        type="text"
+                        inputMode="decimal"
+                        autoFocus
+                        placeholder={`De $0 a ${dinero(maximo.tope)}`}
+                        value={montoTexto}
+                        onChange={(e) => setMontoTexto(e.target.value)}
+                      />
+                    )}
+                    {errorMonto && <p className="text-sm text-red-600">{errorMonto}</p>}
+
+                    {plan && (
+                      <div className="rounded-xl bg-white border border-[var(--c-borde)] p-3 space-y-1">
+                        <div className="flex justify-between">
+                          <span className="text-neutral-600">Se le devuelve al cliente</span>
+                          <span className="font-semibold">{dinero(plan.devuelto)}</span>
+                        </div>
+                        {plan.retenido > 0 && (
+                          <div className="flex justify-between text-neutral-500">
+                            <span>Se queda el negocio (cargo por cancelación)</span>
+                            <span>{dinero(plan.retenido)}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <p className="text-xs text-neutral-400">
+                      Solo se devuelve lo que el cliente pagó. Lo que faltaba por pagar ya no se le cobra.
+                    </p>
                   </>
                 ) : (
-                  <p className="text-neutral-500">El cliente no tiene dinero de más: no hay nada que devolver.</p>
+                  <p className="text-neutral-500">El cliente no ha pagado nada de esto: no hay dinero que devolver.</p>
                 )}
               </div>
             )}

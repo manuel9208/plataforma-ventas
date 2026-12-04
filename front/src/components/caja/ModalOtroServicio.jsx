@@ -1,51 +1,48 @@
 import { useAuth } from '../../context/AuthContext.jsx';
 import { formatearMoneda } from '../../utils/formato.js';
 import Modal from '../shared/Modal.jsx';
-import Boton from '../shared/Boton.jsx';
 import Campo from '../shared/Campo.jsx';
+import MensajeError from '../shared/MensajeError.jsx';
+import { useServiciosPorTipo } from './useServiciosPorTipo.js';
 
-// catalogo: el hook useCatalogoServicios de Caja · onElegir(servicio, precio)
-export default function ModalOtroServicio({ catalogo, tipoArticuloId, tipoNombre, onElegir, onCerrar }) {
+// Muestra TODOS los servicios con precio para el tipo de artículo, agrupados por departamento.
+// La prop "catalogo" se sigue recibiendo para no tocar a quien abre esta ventana, pero ya no se usa.
+export default function ModalOtroServicio({ tipoArticuloId, tipoNombre, onElegir, onCerrar }) {
   const { empresa } = useAuth();
-  const opciones = catalogo.datos
-    .map((s) => ({ s, p: s.precios.find((x) => x.tipoArticuloId === tipoArticuloId) }))
-    .filter((x) => x.p);
+  const { grupos, cargando, error, buscar, setBuscar } = useServiciosPorTipo(tipoArticuloId);
 
   return (
     <Modal abierto titulo={`Otro servicio · ${tipoNombre}`} onCerrar={onCerrar}>
-      <div className="space-y-3">
-        <Campo etiqueta="Buscar servicio" value={catalogo.buscar} onChange={(e) => catalogo.setBuscar(e.target.value)} autoFocus />
+      <div className="space-y-4">
+        <Campo etiqueta="Buscar servicio" value={buscar} onChange={(e) => setBuscar(e.target.value)} autoFocus />
+        <MensajeError error={error} />
 
-        {catalogo.cargando && opciones.length === 0 ? (
+        {cargando ? (
           <p className="text-center text-neutral-400 py-6">Cargando…</p>
-        ) : opciones.length === 0 ? (
-          <p className="text-center text-neutral-400 py-6">No hay servicios para este tipo de artículo.</p>
+        ) : grupos.length === 0 ? (
+          <p className="text-center text-neutral-400 py-6">
+            {buscar ? `No encontramos "${buscar}".` : 'No hay servicios para este tipo de artículo.'}
+          </p>
         ) : (
-          <ul className="space-y-2">
-            {opciones.map(({ s, p }) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  onClick={() => onElegir(s, p)}
-                  className="w-full min-h-14 px-4 rounded-2xl border border-[var(--c-borde)] bg-white flex items-center justify-between gap-3 text-left hover:border-[var(--c-acento)]"
-                >
-                  <span className="min-w-0">
-                    <span className="block font-medium truncate">{s.nombre}</span>
-                    <span className="block text-xs text-neutral-500 truncate">{s.departamento}</span>
-                  </span>
-                  <span className="font-semibold shrink-0">{formatearMoneda(p.precio, empresa.moneda)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {catalogo.hayMas && (
-          <div className="flex justify-center">
-            <Boton variante="secundario" cargando={catalogo.cargando} onClick={catalogo.verMas}>
-              Ver más
-            </Boton>
-          </div>
+          grupos.map((g) => (
+            <section key={g.departamento}>
+              <h4 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--c-acento)] mb-2">{g.departamento}</h4>
+              <ul className="space-y-2">
+                {g.items.map(({ s, p }) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => onElegir(s, p)}
+                      className="w-full min-h-14 px-4 rounded-2xl border border-[var(--c-borde)] bg-white flex items-center justify-between gap-3 text-left transition hover:border-[var(--c-acento)] active:scale-[0.98]"
+                    >
+                      <span className="block font-medium truncate min-w-0">{s.nombre}</span>
+                      <span className="font-semibold shrink-0">{formatearMoneda(p.precio, empresa.moneda)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
         )}
       </div>
     </Modal>

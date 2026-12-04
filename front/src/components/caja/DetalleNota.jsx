@@ -20,6 +20,7 @@ import ModalReembolso from './ModalReembolso.jsx';
 import ComprobanteAjuste from './ComprobanteAjuste.jsx';
 import ModalCotizar from './ModalCotizar.jsx';
 import ModalAgregarANota from './ModalAgregarANota.jsx';
+import ModalCorregirPago from './ModalCorregirPago.jsx';
 import TicketVenta from './TicketVenta.jsx';
 import { notaATicket } from './notaATicket.js';
 import { useDetalleNota } from './useDetalleNota.js';
@@ -52,15 +53,16 @@ export default function DetalleNota({ id, accionInicial, onVolver, onOperando })
   const [cotizando, setCotizando] = useState(null); // servicios que se están cotizando
   const [agregando, setAgregando] = useState(false);
   const [avisoAdicion, setAvisoAdicion] = useState('');
+  const [corrigiendoPago, setCorrigiendoPago] = useState(null); // pago cuya forma se corrige
   // El id del cobro se reutiliza si hay que reintentar: así nunca se cobra dos veces
   const idCobro = useRef(nuevoUuid());
   const atajoHecho = useRef(false);
 
   // Mientras se cobra, se entrega, se cancela o se reembolsa, la pantalla de Caja no deja cerrar el turno
   useEffect(() => {
-    onOperando?.(cobrando || enviando || entregando || cancelando || reembolsando || agregando || Boolean(cotizando));
+    onOperando?.(cobrando || enviando || entregando || cancelando || reembolsando || agregando || Boolean(cotizando) || Boolean(corrigiendoPago));
     return () => onOperando?.(false);
-  }, [cobrando, enviando, entregando, cancelando, reembolsando, agregando, cotizando, onOperando]);
+  }, [cobrando, enviando, entregando, cancelando, reembolsando, agregando, cotizando, corrigiendoPago, onOperando]);
 
   // Atajo de la tarjeta: abre directo el cobro, la confirmación de "listo" o la entrega
   useEffect(() => {
@@ -348,20 +350,40 @@ export default function DetalleNota({ id, accionInicial, onVolver, onOperando })
               <p className="text-sm text-neutral-400">Aún no hay pagos.</p>
             ) : (
               <ul className="divide-y divide-[var(--c-borde)] text-sm">
-                {nota.pagos.map((p, i) => (
-                  <li key={i} className="py-2 flex justify-between gap-3">
-                    <div className="min-w-0">
-                      <p>
-                        {ETIQUETA_FORMA[p.forma]}
-                        {p.referencia ? ` · ${p.referencia}` : ''}
-                      </p>
-                      <p className="text-xs text-neutral-400">
-                        {formatearFechaHora(p.creadoEn, nota.zonaHoraria)} · {p.cobro} · {p.caja}
-                      </p>
-                    </div>
-                    <span className="font-medium shrink-0">{dinero(p.monto)}</span>
-                  </li>
-                ))}
+                {nota.pagos.map((p) => {
+                  const esCorreccion = Boolean(p.correccionDe);
+                  const corregible = !esCorreccion && !p.corregido && p.monto > 0;
+                  return (
+                    <li key={p.id} className={`py-2 flex justify-between gap-3 ${p.corregido ? 'opacity-60' : ''}`}>
+                      <div className="min-w-0">
+                        <p>
+                          {esCorreccion && <span className="text-neutral-500">Corrección · </span>}
+                          {ETIQUETA_FORMA[p.forma]}
+                          {p.referencia ? ` · ${p.referencia}` : ''}
+                          {p.corregido && (
+                            <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-500 ring-1 ring-neutral-200">
+                              Corregido
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-neutral-400">
+                          {formatearFechaHora(p.creadoEn, nota.zonaHoraria)} · {p.cobro} · {p.caja}
+                        </p>
+                        {esCorreccion && p.motivo && <p className="text-xs text-neutral-500">{p.motivo}</p>}
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className={`font-medium ${p.monto < 0 ? 'text-red-700' : ''}`}>
+                          {p.monto < 0 ? `−${dinero(-p.monto)}` : dinero(p.monto)}
+                        </span>
+                        {corregible && (
+                          <Boton compacto onClick={() => setCorrigiendoPago(p)}>
+                            Corregir forma
+                          </Boton>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -523,6 +545,17 @@ export default function DetalleNota({ id, accionInicial, onVolver, onOperando })
             d.recargar();
           }}
           onCerrar={() => setAgregando(false)}
+        />
+      )}
+      {corrigiendoPago && (
+        <ModalCorregirPago
+          nota={nota}
+          pago={corrigiendoPago}
+          onListo={() => {
+            setCorrigiendoPago(null);
+            d.recargar();
+          }}
+          onCerrar={() => setCorrigiendoPago(null)}
         />
       )}
       {cotizando && (

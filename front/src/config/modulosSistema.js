@@ -268,8 +268,8 @@ export const PERMISOS_ADICIONALES = [
     clave: 'caja.descuentos',
     etiqueta: 'Autorizar descuentos manuales en la caja',
     grupo: 'Caja',
-    roles: ROLES_GESTION,
-    defecto: ROLES_GESTION,
+    roles: ['administrador', 'gerente', 'jefe'],
+    defecto: ['administrador', 'gerente', 'jefe'],
   },
   {
     clave: 'puntos.ajustar',

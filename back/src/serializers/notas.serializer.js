@@ -146,12 +146,17 @@ export function notaDetalle(v, productos, articulos, pagos, pies, ajustes = { vi
       total: Number(p.total),
     })),
     pagos: pagos.map((p) => ({
+      id: p.id,
       forma: p.forma,
       monto: Number(p.monto),
       referencia: p.referencia,
       creadoEn: p.creado_en,
       cobro: p.cobro,
       caja: p.caja,
+      // Corrección de forma: el renglón -/+ apunta al pago original; el original queda marcado como corregido
+      correccionDe: p.correccion_de_pago_id ?? null,
+      motivo: p.correccion_motivo ?? null,
+      corregido: Boolean(p.corregido),
     })),
     pieRecepcion: pies.recepcion,
     pieEntrega: pies.entrega,

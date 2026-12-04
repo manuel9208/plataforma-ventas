@@ -1592,3 +1592,17 @@ ALTER TABLE cajas ADD COLUMN IF NOT EXISTS densidad_impresion TEXT NOT NULL DEFA
 
 -- ============ BLOQUE 50: CLARIDAD DEL TICKET POR CAJA ============
 ALTER TABLE cajas ADD COLUMN IF NOT EXISTS claridad_ticket TEXT NOT NULL DEFAULT 'normal' CHECK (claridad_ticket IN ('normal', 'fuerte', 'maxima'));
+
+-- ============ BLOQUE 51: CORRECCION DE FORMA DE PAGO ============
+ALTER TABLE venta_pagos ADD COLUMN IF NOT EXISTS correccion_de_pago_id UUID;
+ALTER TABLE venta_pagos ADD COLUMN IF NOT EXISTS correccion_motivo TEXT;
+ALTER TABLE venta_pagos
+DROP CONSTRAINT IF EXISTS venta_pagos_monto_check,
+DROP CONSTRAINT IF EXISTS venta_pagos_monto_valido,
+DROP CONSTRAINT IF EXISTS venta_pagos_correccion_fk,
+ADD CONSTRAINT venta_pagos_monto_valido CHECK (
+(correccion_de_pago_id IS NULL AND monto > 0)
+OR (correccion_de_pago_id IS NOT NULL AND monto <> 0 AND correccion_motivo IS NOT NULL AND char_length(correccion_motivo) BETWEEN 3 AND 200)
+),
+ADD CONSTRAINT venta_pagos_correccion_fk FOREIGN KEY (correccion_de_pago_id, empresa_id) REFERENCES venta_pagos(id, empresa_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_venta_pagos_correccion ON venta_pagos (correccion_de_pago_id, (monto > 0)) WHERE correccion_de_pago_id IS NOT NULL;

@@ -33,8 +33,8 @@ const noGlobal = (actor) => {
 };
 const puedeGestionar = (actor) => tienePermiso(actor.permisos, 'notas.gestionar');
 const puedeEditar = (actor) => tienePermiso(actor.permisos, 'notas.editar');
-// Cotizar: AdminGlobal (0), Administrador (1) y Gerente (2), por nivel de rol
-const NIVEL_MAX_COTIZAR = 2;
+// Cotizar: AdminGlobal (0), Administrador (1), Gerente (2) y Jefe (3), por nivel de rol
+const NIVEL_MAX_COTIZAR = 3;
 const puedeCotizar = (actor) => actor.esGlobal === true || (Number.isInteger(actor.nivel) && actor.nivel <= NIVEL_MAX_COTIZAR);
 
 // Una nota entregada o cancelada solo la ve quien tiene notas.gestionar
@@ -182,6 +182,60 @@ export async function cobrar(actor, ventaId, datos, ip) {
   }
 }
 
+// ---------- Corregir forma de pago (sin PIN, con motivo; el saldo no cambia) ----------
+export async function corregirPago(actor, ventaId, pagoId, { forma, referencia, motivo }, ip) {
+  noGlobal(actor);
+  const e = actor.empresaId;
+
+  const turno = await turnosRepo.turnoAbiertoDeUsuario(pool, e, actor.id);
+  if (!turno) throw new ErrorHttp(409, 'Abre tu turno para corregir un pago');
+  if (turno.de_otro_dia) throw new ErrorHttp(409, 'Tu turno es de otro día. Ciérralo y abre uno nuevo.');
+
+  return conTransaccion(async (db) => {
+    const t = await ventasRepo.bloquearTurno(db, e, turno.id);
+    if (!t || t.cerrado_en) throw new ErrorHttp(409, 'Tu turno ya está cerrado');
+    if (t.vencido) throw new ErrorHttp(409, 'Tu turno es de otro día. Ciérralo y abre uno nuevo.');
+
+    // Solo notas de la sucursal del turno
+    const venta = await repo.bloquearVenta(db, e, ventaId, [t.sucursal_id]);
+    if (!venta || !venta.tiene_servicios) throw new ErrorHttp(404, 'Nota no encontrada en esta sucursal');
+    const actual = await cargarDetalle(db, { ...actor, sucursales: [t.sucursal_id] }, ventaId);
+    exigirVisible(actor, actual?.estado);
+
+    const pago = await repo.bloquearPago(db, e, ventaId, pagoId);
+    if (!pago) throw new ErrorHttp(404, 'Ese pago no pertenece a esta nota');
+    if (pago.correccion_de_pago_id) throw new ErrorHttp(409, 'Un movimiento de corrección no se puede corregir');
+    if (pago.corregido) throw new ErrorHttp(409, 'Este pago ya se corrigió');
+    if (pago.forma === forma) throw new ErrorHttp(400, 'Elige una forma de pago distinta');
+    const ref = referencia?.trim() || null;
+    if (forma === 'transferencia' && !ref) throw new ErrorHttp(400, 'Escribe la referencia de la transferencia');
+
+    const monto = Number(pago.monto);
+    await repo.insertarCorreccionPago(
+      db,
+      e,
+      { ventaId, turnoId: t.id, cajaId: t.caja_id, usuarioId: actor.id, pagoId, motivo },
+      [
+        { forma: pago.forma, monto: -monto, referencia: null },
+        { forma, monto, referencia: ref },
+      ]
+    );
+
+    await bitacora(
+      db,
+      actor,
+      'nota.corregir_pago',
+      ventaId,
+      t.sucursal_id,
+      { pagoId, forma: pago.forma, monto, turnoOriginal: pago.turno_id },
+      { forma, referencia: ref, motivo, turno: t.id },
+      ip
+    );
+
+    return { ...(await cargarDetalle(db, { ...actor, sucursales: [t.sucursal_id] }, ventaId)), puedeGestionar: puedeGestionar(actor), puedeEditar: puedeEditar(actor) };
+  });
+}
+
 // ---------- Copia del ticket (sin PIN, siempre marcada como COPIA) ----------
 export async function copia(actor, id, ip) {
   noGlobal(actor);
@@ -313,7 +367,7 @@ const cent = (v) => Math.round(aCentavos(Number(v ?? 0)));
 const sumarImporte = (a, b) => (a == null || b == null ? null : aMonto(cent(a) + cent(b)));
 
 export async function cotizar(actor, ventaId, { servicios }, ip) {
-  if (!puedeCotizar(actor)) throw new ErrorHttp(403, 'Solo el administrador o el gerente pueden cotizar');
+  if (!puedeCotizar(actor)) throw new ErrorHttp(403, 'Solo el administrador, el gerente o el jefe pueden cotizar');
   const e = actor.empresaId;
 
   return conTransaccion(async (db) => {

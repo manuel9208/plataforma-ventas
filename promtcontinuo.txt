@@ -59,7 +59,7 @@ Módulo nuevo, back (reiniciar al agregar .routes.js o cambiar shared): <entidad
   - Tablas nuevas: bloque nuevo al final de schema.sql con empresa_id NOT NULL, FK compuestas (id, empresa_id), UNIQUE compuestos, índice por empresa_id, dinero NUMERIC, baja lógica con motivo, fecha y quién. Ids de clientes, turnos, ventas y operaciones de caja son UUID generados en la pantalla (idempotencia).
   - Excepción: tablas globales (empresas, admins_globales, catalogo_variables, catalogo_variable_grupos, catalogo_modulos, empresa_modulos).
 Módulo nuevo, front: components/admin/<modulo>/ (Admin<Modulo>.jsx con lista SECCIONES, secciones, use<Modulo>.js) + services/<modulo>.service.js + UNA entrada en config/modulosSistema.js { id, nombre, descripcion, icono, ruta, permiso, giros, modulo, rolesPermitidos, permisos, componente: lazy(...) }.
-Permiso nuevo: declararlo en modulosSistema.js y darlo a usuarios existentes con UPDATE de permisos JSONB en Neon y producción (con WHERE por empresa).
+Permiso nuevo: declararlo en modulosSistema.js (roles = quién puede recibirlo; defecto = con qué nace un empleado NUEVO) y darlo a usuarios existentes con UPDATE de permisos JSONB en Neon y producción (con WHERE por empresa) o marcándolo en Editar empleado.
 REGLA DE CONFIGURACIÓN: todo ajuste se define por EMPRESA y la sucursal puede sobrescribirlo; NULL en sucursal = hereda. Ajuste nuevo = columna en empresa_config y sucursal_config + línea en shared/calculos/configuracion.js (el SQL va ANTES de guardar los archivos). Llaves externas: la sucursal hereda el GRUPO COMPLETO o tiene el suyo completo.
 =====================================================
 5. MULTI-TENANT Y SEGURIDAD (denegar por defecto)
@@ -81,7 +81,9 @@ REGLA DE CONFIGURACIÓN: todo ajuste se define por EMPRESA y la sucursal puede s
 6. ROLES, PERMISOS Y PANTALLAS
 =====================================================
 - Roles: adminglobal(0), administrador(1), gerente(2), jefe(3), cajero(4), auxiliar(5).
-- Permisos (JSONB) en front/src/config/modulosSistema.js: pantalla.admin, pantalla.caja, empleados.gestionar, empleados.datos_laborales, catalogo.gestionar, productos.gestionar, costos.ver, servicios.gestionar, clientes.gestionar, clientes.restablecer_pin, caja.administrar, notas.gestionar, notas.editar (sin usar hasta Paso B2), notas.cancelar, caja.autorizar_entrega, caja.corte_completo, configuracion.gestionar, promociones.gestionar, caja.descuentos, caja.financiar, puntos.ajustar, reportes.ver. Cotizar con terceros: por nivel (AdminGlobal, administrador, gerente).
+- Permisos (JSONB) en front/src/config/modulosSistema.js: pantalla.admin, pantalla.caja, empleados.gestionar, empleados.datos_laborales, catalogo.gestionar, productos.gestionar, costos.ver, servicios.gestionar, clientes.gestionar, clientes.restablecer_pin, caja.administrar, notas.gestionar, notas.editar (el back ya lo valida al corregir una nota), notas.cancelar, caja.autorizar_entrega, caja.corte_completo, configuracion.gestionar, promociones.gestionar, caja.descuentos, caja.financiar, puntos.ajustar, reportes.ver.
+- Permisos que puede recibir el JEFE: pantalla.caja, clientes.gestionar, notas.editar, caja.autorizar_entrega, caja.descuentos (agregado: el jefe autoriza descuentos manuales con su propio PIN) y caja.financiar.
+- Cotizar con terceros: por nivel de rol en back/src/services/notas.service.js (NIVEL_MAX_COTIZAR = 2: AdminGlobal, administrador y gerente). El jefe NO cotiza.
 - Todos entran a /panel y ven solo sus tarjetas. Quien recibe un permiso de administración recibe también pantalla.admin.
 - Módulos: empleados, catalogo, productos, servicios, clientes, cajas, configuracion, promociones (candado), reportes, empresas (adminglobal), cuenta (adminglobal).
 - Pendiente: "Mi perfil" de empleado (/perfil NO existe). Obligatorio antes de entregar el acceso al cliente real.
@@ -103,18 +105,19 @@ Departamentos (código 2 dígitos); SKU de 6 dígitos compartido por productos y
 - Clientes frecuentes con "Sus artículos". Pagos: efectivo, tarjeta, transferencia y mixto (referencia opcional).
 - Notas: Por cobrar, En espera, Por entregar (todos), Entregadas y Canceladas (notas.gestionar); detalle, cobro de saldo, marcar Listo, regresar a En espera, copia sin PIN, filtro por fecha, pie de ticket con variables.
 - Entrega: solo con saldo 0 y sin servicios por cotizar; PIN unificado del cliente (o de la nota como respaldo), o encargado; entrega parcial con ticket.
+- Descuento manual: tope por sucursal (descuento_manual_max); lo autoriza quien tenga caja.descuentos con su PIN, o teléfono + PIN de un encargado.
 - Cancelaciones, reembolsos y devoluciones con UNA fórmula de saldo (SALDO_SQL, VALOR_SQL, PAGADO_SQL en back/src/repositories/notasLista.repository.js). Puntos y cupones se devuelven en proporción / se liberan según reglas construidas.
 - Gastos y retiros; corte ciego; Cajas → Cortes; turno olvidado.
 - Pendientes: Inventario (EN CURSO), Adiciones 3C y 3A.2, Caja mejora Pasos 3 y 4, Paso B2 de notas, 6B, Etapa 9, Etapa 10 (PWA), 11C, Etapa 12.
 =====================================================
 10. ORDEN DE TRABAJO (decidido por el usuario)
 =====================================================
-HECHO Y CONFIRMADO: Pantalla Empresa, Configuración, Promociones Etapa 1, despliegue, Caja mejora 1 y 2, Financiado, Perfil del cliente, Pantalla del cliente Fase 1, Puntos completo, notas sin límite, login de 10 dígitos, Cupones, filtro por fechas en Notas, Servicios con terceros, Adiciones 3A y 3B, entrega parcial, y los tres módulos CERRADOS de la sección 33:
+HECHO Y CONFIRMADO: Pantalla Empresa, Configuración, Promociones Etapa 1, despliegue, Caja mejora 1 y 2, Financiado, Perfil del cliente, Pantalla del cliente Fase 1, Puntos completo, notas sin límite, login de 10 dígitos, Cupones, filtro por fechas en Notas, Servicios con terceros, Adiciones 3A y 3B, entrega parcial, descuentos manuales para el jefe, y los tres módulos CERRADOS de la sección 33:
   ✔ PIN UNIFICADO DEL CLIENTE (completo).
   ✔ REPORTES DE VENTAS (completos, con PDF y Excel).
   ✔ TICKETS E IMPRESIÓN (completos: térmica 58/80, claridad por caja, tipos de corte, impresión automática, pos-bridge, regla 23).
 SIGUE, EN ORDEN:
-1) INVENTARIO CON DESCUENTO EN VENTAS <- EN CURSO (sección 32).
+1) INVENTARIO CON DESCUENTO EN VENTAS <- EN CURSO (sección 32). El usuario explicará qué debe hacer antes de la ficha.
 2) ADICIONES: Paso 3C (ticket térmico de la adición) y 3A.2 (puntos de productos agregados al liquidar).
 3) PROMOCIONES: sellos QR y ruleta.
 4) Mi perfil de EMPLEADOS; pantalla del cliente Fases 2 y 3.
@@ -137,6 +140,7 @@ Después: cobro mensual (PAUSADO), hardware restante, Etapa 9, Notificaciones (1
 - Reemplazar "toda una función" dentro de un archivo dejó restos ("Illegal return statement"): entregar el archivo completo.
 - Al mover un dato de una respuesta a otra, revisar qué pantalla lo leía.
 - Permisos y módulos se leen al cargar: tras un UPDATE recargar (F5).
+- Un permiso solo aparece en "Editar empleado" si el rol está en su lista `roles` de modulosSistema.js. Cambiar `defecto` NO se lo da a empleados existentes: marcarlo a mano, guardar, y que el empleado cierre sesión y vuelva a entrar. Si la Caja pide "teléfono del encargado" a alguien con rango, revisar primero esto.
 - Un UPDATE sin WHERE cambia todas las empresas; avisar y dar el de reversa.
 - "Missing field moduleType" o "React is not defined": reinstalar node_modules.
 - CORS_ORIGINS sin "/" al final. VITE_* se leen al compilar.
@@ -166,18 +170,21 @@ Marcas: [x] hecho y funcionando · [~] entregado, falta confirmar · [ ] por hac
 13.4 Front
 [x] Caja completa, Clientes, Mi cuenta, Cupones, filtro de fechas, Servicios con cotización, Adiciones 3B.
 [x] PIN unificado (33.1), Reportes (33.2) e Impresión (33.3): CERRADOS.
+[x] front/src/config/modulosSistema.js: caja.descuentos permitido al rol jefe (roles y defecto: administrador, gerente, jefe).
 [ ] Front de Inventario (sección 32).
 13.5 Producción
 [x] PIN unificado, Reportes y Tickets/Impresión subidos a main (Render y Vercel) y funcionando.
+[x] fix(front): permitir caja.descuentos al rol jefe, subido a main y desarrollo.
 13.6 INMEDIATO
-[ ] INVENTARIO CON DESCUENTO EN VENTAS: Ficha (32.1), decisiones (32.2) y archivos (32.4). Luego Paso A (bloque 49 + shared + back) y Paso B (front).
+[ ] INVENTARIO CON DESCUENTO EN VENTAS: el usuario explica qué debe hacer → ficha (32.1) ajustada → decisiones (32.2) → archivos (32.4). Luego Paso A (bloque 49 + shared + back) y Paso B (front).
 =====================================================
 14. AL EMPEZAR ESTE CHAT
 =====================================================
-1. Confirma en 3 líneas que entendiste y di el siguiente paso según la sección 13. No escribas código todavía. NO propongas nada de PIN, Reportes ni Tickets: están cerrados.
-2. Presenta la ficha corta de INVENTARIO CON DESCUENTO EN VENTAS (32.1) y pide confirmar las decisiones de 32.2 en una sola pregunta, recomendación primero.
-3. Pide en lista corta solo los archivos de 32.4. NUNCA inventes un ANTES.
-4. Después de CADA respuesta, sección 13 actualizada.
+1. Confirma en 3 líneas que entendiste y di el siguiente paso según la sección 13 (Inventario). No escribas código todavía. NO propongas nada de PIN, Reportes ni Tickets: están cerrados.
+2. Pide al usuario que explique qué debe hacer Inventario (cómo trabajan hoy, qué quieren controlar, quién mete mercancía, qué pasa al vender). Espera su explicación.
+3. Con su explicación, ajusta la ficha de 32.1 y pide confirmar las decisiones de 32.2 en una sola pregunta, recomendación primero.
+4. Pide en lista corta solo los archivos de 32.4. NUNCA inventes un ANTES.
+5. Después de CADA respuesta, sección 13 actualizada.
 =====================================================
 15. PANTALLA EMPRESA (SOLO ADMINGLOBAL): CONSTRUIDA
 =====================================================
@@ -185,7 +192,7 @@ requerirGlobal. Sucursales, Módulos, Conexiones. Alta en UNA transacción. Susp
 =====================================================
 16. PANTALLA CONFIGURACIÓN: CONSTRUIDA
 =====================================================
-configuracion.gestionar. "Aplica a: empresa | sucursal". Lista declarativa shared/calculos/configuracion.js. Cobro, financiado, puntos, metas, tickets, entrega (pin_entrega_activo), datos del artículo, precios e INVENTARIO (incluye "Permitir vender sin existencia"), contacto y horarios.
+configuracion.gestionar. "Aplica a: empresa | sucursal". Lista declarativa shared/calculos/configuracion.js. Cobro, financiado, puntos, metas, tickets, entrega (pin_entrega_activo), datos del artículo, precios, descuento manual máximo e INVENTARIO (incluye "Permitir vender sin existencia").
 =====================================================
 17. COBRO MENSUAL (PAUSADO)
 =====================================================
@@ -203,7 +210,7 @@ WhatsApp (Baileys, Meta, 360dialog), correo SMTP, push VAPID. Incluye 6B (PIN pe
 =====================================================
 20. PROMOCIONES (MÓDULO 'promociones')
 =====================================================
-Descuento, happy hour, combos, lleva y paga, descuento manual con PIN de encargado, puntos y cupones: construidos. Faltan sellos QR y ruleta.
+Descuento, happy hour, combos, lleva y paga, descuento manual con PIN (caja.descuentos: administrador, gerente y jefe), puntos y cupones: construidos. Faltan sellos QR y ruleta.
 =====================================================
 21. CAJA MEJORA
 =====================================================
@@ -236,24 +243,26 @@ Logo y colores configurables; reutiliza Cloudinary tras Caja mejora Paso 3.
 =====================================================
 29. SERVICIO CON TERCEROS: HECHO
 =====================================================
-$0 y fecha por definir; PATCH /caja/notas/:id/cotizacion; contacto confidencial; no se entrega con servicios por cotizar.
+$0 y fecha por definir; PATCH /caja/notas/:id/cotizacion; contacto confidencial; no se entrega con servicios por cotizar. Cotiza solo nivel 0 a 2.
 =====================================================
 30. ADICIONES
 =====================================================
-3A y 3B HECHOS. Pendientes 3C (ticket) y 3A.2 (puntos al liquidar). Al llegar Inventario, las adiciones de productos también descuentan existencia.
+3A y 3B HECHOS. Pendientes 3C (ticket) y 3A.2 (puntos al liquidar). Al llegar Inventario, las adiciones de productos también descuentan existencia (back/src/services/adiciones.service.js).
 =====================================================
 31. (FUSIONADA EN 33.1)
 =====================================================
 =====================================================
 32. INVENTARIO CON DESCUENTO EN VENTAS (EN CURSO)
 =====================================================
+NOTA: el usuario explicará al inicio del chat qué debe hacer Inventario. Lo de abajo es la PROPUESTA BASE: ajustarla a su explicación antes de programar.
 32.1 IDEA BASE (presentar como ficha y ajustar con el usuario)
 - Existencia POR SUCURSAL y POR PRODUCTO en unidad base (las presentaciones descuentan cantidad × factor).
 - Libro de movimientos (kardex): nunca "existencia = 5" a mano; todo cambio es un movimiento con tipo, cantidad (+/-), existencia resultante, costo, quién, cuándo, origen (venta, adición, devolución, cancelación, entrada, ajuste, merma, traspaso) y motivo.
 - Descuento automático DENTRO de la misma transacción de la venta (crear en back/src/services/ventas.service.js) y de la adición; FOR UPDATE de la fila de existencia para que dos cajas no vendan la última pieza.
 - Reversa automática al devolver productos de mostrador o cancelar productos de una nota (entrada con el mismo costo).
-- "Permitir vender sin existencia" (Configuración, empresa/sucursal): apagado → 409 "Solo hay X de <producto>"; encendido → se vende y queda negativa (visible en reportes).
-- Bandera por producto "Controlar existencia" (pago de luz/agua, cosas sin control).
+- "Permitir vender sin existencia" (Configuración, empresa/sucursal; ya existe empresa_config.permitir_venta_sin_existencia): apagado → 409 "Solo hay X de <producto>"; encendido → se vende y queda negativa (visible en reportes).
+- Bandera por producto "Controlar existencia": productos.controla_inventario YA EXISTE (BOOLEAN DEFAULT TRUE); reutilizarla, no crear otra columna.
+- productos ya tiene costo_ultimo y costo_promedio (NUMERIC(14,6)); producto_sucursal ya tiene stock_minimo y punto_reorden.
 - Pantalla: en Productos, existencia por sucursal, entradas, ajustes con motivo y kardex paginado; en Caja, aviso de existencia baja.
 - Idempotencia: el movimiento guarda el id de la operación que lo originó (UNIQUE compuesto).
 32.2 DECISIONES A CONFIRMAR (recomendación primero)
@@ -263,7 +272,7 @@ C) Con "vender sin existencia" encendido se permite negativo; apagado se bloquea
 D) Entradas y ajustes con permiso nuevo inventario.gestionar (administrador y gerente); ver existencias con productos.gestionar. SÍ.
 E) Costo promedio ponderado en cada entrada; la venta copia ese costo. SÍ.
 F) Traspasos entre sucursales y conteos físicos: etapa posterior. SÍ.
-32.3 BLOQUE 49 (propuesta): producto_existencias (empresa_id, sucursal_id, producto_id, cantidad NUMERIC(14,3), costo_promedio NUMERIC(18,6), UNIQUE compuesto), inventario_movimientos (UUID, empresa_id, sucursal_id, producto_id, tipo, cantidad, existencia_resultante, costo, origen_tipo, origen_id, usuario_id, motivo, creado_en; UNIQUE (empresa_id, origen_tipo, origen_id, producto_id); índices por empresa/sucursal/producto/fecha), productos.controla_existencia BOOLEAN DEFAULT TRUE.
+32.3 BLOQUE 49 (propuesta): producto_existencias (empresa_id, sucursal_id, producto_id, cantidad NUMERIC(14,3), costo_promedio NUMERIC(18,6), UNIQUE compuesto), inventario_movimientos (UUID, empresa_id, sucursal_id, producto_id, tipo, cantidad, existencia_resultante, costo, origen_tipo, origen_id, usuario_id, motivo, creado_en; UNIQUE (empresa_id, origen_tipo, origen_id, producto_id); índices por empresa/sucursal/producto/fecha). Reutilizar productos.controla_inventario.
 32.4 ARCHIVOS A PEDIR (versión ACTUAL): back/src/database/schema.sql (bloques de productos, presentaciones, producto_sucursal y empresa_config/sucursal_config), shared/calculos/configuracion.js, back/src/repositories/ventas.repository.js, back/src/services/ventas.service.js, back/src/repositories/notas.repository.js, back/src/repositories/productos.repository.js y back/src/services/productos.service.js. (Para reversas: también los services de devoluciones/cancelaciones y el de adiciones, pedirlos cuando toque.)
 =====================================================
 33. MÓDULOS TERMINADOS Y CERRADOS (confirmados en pantalla y en producción)

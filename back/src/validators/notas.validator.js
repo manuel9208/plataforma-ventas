@@ -103,3 +103,20 @@ export const cotizacionBody = z
   })
   .strict()
   .refine((d) => new Set(d.servicios.map((s) => s.partidaId)).size === d.servicios.length, { message: 'Hay servicios repetidos' });
+
+  // ---------- Corrección de forma de pago ----------
+export const pagoParams = z
+  .object({
+    id: z.string().uuid('Nota inválida'),
+    pagoId: z.string().uuid('Pago inválido'),
+  })
+  .strict();
+
+// Cambia la forma de un pago ya registrado. El monto no viaja: el servidor usa el del pago original.
+export const corregirPagoBody = z
+  .object({
+    forma: z.enum(FORMAS_PAGO),
+    referencia: z.string().trim().min(1).max(60).optional(),
+    motivo: z.string().trim().min(3, 'Escribe el motivo').max(200),
+  })
+  .strict();

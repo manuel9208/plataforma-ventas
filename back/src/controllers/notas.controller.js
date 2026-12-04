@@ -29,3 +29,8 @@ export const corregir = asyncHandler(async (req, res) => {
 export const cotizar = asyncHandler(async (req, res) => {
   res.json(await servicio.cotizar(req.usuario, req.datos.params.id, req.datos.body, req.ip));
 });
+
+export const corregirPago = asyncHandler(async (req, res) => {
+  const { id, pagoId } = req.datos.params;
+  res.json(await servicio.corregirPago(req.usuario, id, pagoId, req.datos.body, req.ip));
+});
