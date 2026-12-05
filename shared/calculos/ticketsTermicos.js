@@ -171,6 +171,11 @@ export function ticketCliente(venta, { ancho = 80, empresa = '', esCopia = false
     t.texto('PIN DE ENTREGA', CENTRO);
     t.texto(String(venta.pinEntrega).split('').join(' '), { ...CENTRO_NEGRITA, grande: true });
     t.texto('Lo necesitas para recoger tus articulos.', CENTRO);
+    if (venta.pinEnCuenta) t.texto('Tambien es tu PIN para entrar a Mi cuenta.', CENTRO);
+    if (venta.pinPropio) {
+      t.texto('Tambien puedes usar tu PIN personal.', CENTRO);
+      t.texto('Si no lo recuerdas, cambialo en Mi cuenta.', CENTRO);
+    }
   }
 
   // Puntos que ganó con esta compra (solo en el ticket recién cobrado)

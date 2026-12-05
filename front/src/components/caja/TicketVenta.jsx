@@ -172,6 +172,12 @@ export default function TicketVenta({ venta, onNueva, esCopia = false, onVolver 
             <p className="text-xs text-neutral-500 mt-2">
               Dáselo al cliente. Lo necesitará para recoger. Esta es la única vez que se muestra.
             </p>
+            {venta.pinEnCuenta && <p className="text-xs text-neutral-500 mt-1">También es su PIN para entrar a Mi cuenta.</p>}
+            {venta.pinPropio && (
+              <p className="text-xs font-medium text-amber-700 mt-1">
+                El cliente también puede usar su PIN personal. Si no lo recuerda, sugiérele cambiarlo en Mi cuenta.
+              </p>
+            )}
           </div>
         )}
         {esNota && venta.tienePin && !venta.pinEntrega && (
@@ -190,7 +196,8 @@ export default function TicketVenta({ venta, onNueva, esCopia = false, onVolver 
       </div>
 
       {venta.repetida && <p className="text-center text-xs text-neutral-400">Esta venta ya estaba registrada; no se cobró de nuevo.</p>}
-      <BotonesImpresion venta={venta} esCopia={esCopia} automatico={!esCopia && !venta.repetida} onTerminar={onNueva} />
+      {/* Reintento por señal caída: si trae PIN nuevo, se imprime solo (el ticket original nunca salió) */}
+      <BotonesImpresion venta={venta} esCopia={esCopia} automatico={!esCopia && (!venta.repetida || Boolean(venta.pinEntrega))} onTerminar={onNueva} />
       {onVolver ? (
         <Boton className="w-full" onClick={onVolver}>
           Volver a la nota

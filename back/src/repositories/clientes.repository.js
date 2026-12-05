@@ -90,19 +90,32 @@ export async function actualizar(db, empresaId, id, campos) {
 
 // El PIN solo se guarda cifrado y nunca sale en ninguna consulta.
 // Sin "reemplazar" solo se crea si el cliente no tenía uno (si dos cajeros lo piden a la vez, gana uno).
-export async function guardarPin(db, empresaId, id, pinHash, reemplazar) {
+// personal = TRUE solo cuando el cliente lo eligió en "Mi cuenta"; el que da un encargado es FALSE.
+export async function guardarPin(db, empresaId, id, pinHash, reemplazar, personal = false) {
   exigirEmpresa(empresaId);
   const r = await db.query(
-    `UPDATE clientes SET pin_hash = $3, pin_creado_en = now(), actualizado_en = now()
+    `UPDATE clientes SET pin_hash = $3, pin_personal = $5::boolean, pin_creado_en = now(), actualizado_en = now()
      WHERE empresa_id = $1 AND id = $2 AND ($4::boolean OR pin_hash IS NULL)`,
-    [empresaId, id, pinHash, reemplazar]
+    [empresaId, id, pinHash, reemplazar, personal]
   );
   return r.rowCount > 0;
 }
 
-// Solo para verificar el PIN al canjear puntos: el hash nunca sale del servidor
+// PIN de cada visita: reemplaza el del cliente solo si él nunca eligió uno propio.
+// Si en ese mismo instante el cliente lo cambia en "Mi cuenta", gana el suyo.
+export async function rotarPin(db, empresaId, id, pinHash) {
+  exigirEmpresa(empresaId);
+  const r = await db.query(
+    `UPDATE clientes SET pin_hash = $3, pin_personal = FALSE, pin_creado_en = now(), actualizado_en = now()
+     WHERE empresa_id = $1 AND id = $2 AND activo AND NOT pin_personal`,
+    [empresaId, id, pinHash]
+  );
+  return r.rowCount > 0;
+}
+
+// Para verificar el PIN (canje de puntos) y saber si es personal: el hash nunca sale del servidor
 export async function pinDeCliente(db, empresaId, id) {
   exigirEmpresa(empresaId);
-  const r = await db.query(`SELECT activo, pin_hash FROM clientes WHERE empresa_id = $1 AND id = $2`, [empresaId, id]);
+  const r = await db.query(`SELECT activo, pin_hash, pin_personal FROM clientes WHERE empresa_id = $1 AND id = $2`, [empresaId, id]);
   return r.rows[0] || null;
 }

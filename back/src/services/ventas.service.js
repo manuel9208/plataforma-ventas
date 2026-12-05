@@ -35,8 +35,38 @@ import { venta as serializarVenta } from '../serializers/ventas.serializer.js';
 import { autorizarCanje, aplicarCanje, registrarCanje } from './canjePuntos.service.js';
 import { aplicarCupon, registrarUsoCupon, verificarCupon } from './cuponesCaja.service.js';
 import * as cuponesRepo from '../repositories/cupones.repository.js';
+import * as pinEntregaRepo from '../repositories/pinEntrega.repository.js';
 
 const MAX_DIAS_PROMESA = 365;
+const MINUTOS_REEMITIR_PIN = 15;
+const SIN_PIN = { pinEntrega: null, pinPropio: false, pinEnCuenta: false };
+
+// Señal caída: la nota se guardó pero el ticket nunca llegó a la caja. Como el PIN está cifrado y no se puede leer,
+// se emite uno nuevo (el anterior nunca se imprimió). Fuera de la ventana o ya entregada: no sale PIN.
+async function reemitirPin(actor, ventaId, ip) {
+  const e = actor.empresaId;
+  const pin = generarPinEntrega();
+  const pinHash = await hashPin(pin);
+  return conTransaccion(async (db) => {
+    const v = await pinEntregaRepo.reemitirPinNota(db, e, { ventaId, usuarioId: actor.id, pinHash, minutos: MINUTOS_REEMITIR_PIN });
+    if (!v) return SIN_PIN;
+    const cli = v.cliente_id ? await clientesRepo.pinDeCliente(db, e, v.cliente_id) : null;
+    const pinPropio = Boolean(cli?.pin_hash && cli.pin_personal);
+    const pinEnCuenta = v.cliente_id && !pinPropio ? await clientesRepo.rotarPin(db, e, v.cliente_id, pinHash) : false;
+    // La bitácora nunca lleva el PIN
+    await registrarBitacora(db, {
+      empresaId: e,
+      sucursalId: v.sucursal_id,
+      usuarioId: actor.id,
+      accion: 'nota.reemitir_pin',
+      entidad: 'venta',
+      entidadUuid: ventaId,
+      despues: { motivo: 'reintento', pinEnCuenta },
+      ip,
+    });
+    return { pinEntrega: pin, pinPropio, pinEnCuenta };
+  });
+}
 // Suma dos importes; si alguno no está desglosado (null), el resultado tampoco
 export const sumarImporte = (a, b) => (a == null || b == null ? null : aMonto(aCentavos(a) + aCentavos(b)));
 const NO_DISPONIBLE_PRODUCTO = 'Uno de los productos ya no está disponible en esta sucursal. Actualiza el catálogo.';
@@ -213,7 +243,8 @@ export async function crear(actor, datos, ip) {
   const existente = await repo.buscarVenta(pool, e, datos.id);
   if (existente) {
     if (existente.usuario_id !== actor.id) throw new ErrorHttp(409, 'Esa venta ya existe');
-    return { ...(await cargarVenta(pool, e, datos.id)), repetida: true, pinEntrega: null };
+    const reemitido = await reemitirPin(actor, datos.id, ip);
+    return { ...(await cargarVenta(pool, e, datos.id)), repetida: true, ...reemitido };
   }
 
   const turno = await turnosRepo.turnoAbiertoDeUsuario(pool, e, actor.id);
@@ -447,16 +478,14 @@ export async function crear(actor, datos, ip) {
       // Los artículos del cliente quedan guardados para su próxima visita (si falla, el cobro no se detiene)
       if (clienteId && servicios.length) await guardarArticulosDeCliente(db, e, clienteId, serviciosBase);
 
-      // Cliente con PIN propio: ese PIN sirve para recoger la nota y no se genera uno al azar.
-      // Sin PIN propio se imprime uno al azar, como siempre.
-      const pinCliente = clienteId ? await clientesRepo.pinDeCliente(db, e, clienteId) : null;
-      const usaPinPropio = servicios.length > 0 && config.pinEntregaActivo && Boolean(pinCliente?.pin_hash);
-      const conPin = servicios.length > 0 && config.pinEntregaActivo && !usaPinPropio;
+      // PIN de entrega: TODA nota con servicios lleva su propio PIN impreso.
+      // Cliente sin PIN personal: ese mismo PIN pasa a ser su PIN de "Mi cuenta" (cambia en cada visita).
+      // Cliente con PIN personal: su PIN no se toca; el ticket le recuerda que también puede usarlo.
+      const conPin = servicios.length > 0 && config.pinEntregaActivo;
       if (servicios.length) await notasRepo.marcarNota(db, e, datos.id, conPin ? pinHash : null, financiada);
-
-      // Cliente sin PIN propio: el PIN del ticket queda también como su PIN para entrar a "Mi cuenta",
-      // hasta que él lo cambie. Solo se guarda si su ficha no tiene PIN (si dos cajeros cobran a la vez, gana uno).
-      const pinAsignadoCliente = conPin && clienteId ? await clientesRepo.guardarPin(db, e, clienteId, pinHash, false) : false;
+      const pinCliente = conPin && clienteId ? await clientesRepo.pinDeCliente(db, e, clienteId) : null;
+      const usaPinPropio = Boolean(pinCliente?.pin_hash && pinCliente.pin_personal);
+      const pinAsignadoCliente = conPin && clienteId && !usaPinPropio ? await clientesRepo.rotarPin(db, e, clienteId, pinHash) : false;
 
       await repo.insertarPagos(db, e, { id: datos.id, turnoId: t.id, cajaId: t.caja_id, usuarioId: actor.id }, pagos);
 
@@ -508,7 +537,15 @@ export async function crear(actor, datos, ip) {
         ip,
       });
 
-      return { ...(await cargarVenta(db, e, datos.id)), repetida: false, pinEntrega: conPin ? pin : null, pinPropio: usaPinPropio, puntos, cupon: conCupon ? { codigo: conCupon.cupon.codigo, descuento: conCupon.cupon.descuento } : null };
+      return {
+        ...(await cargarVenta(db, e, datos.id)),
+        repetida: false,
+        pinEntrega: conPin ? pin : null,
+        pinPropio: usaPinPropio,
+        pinEnCuenta: pinAsignadoCliente,
+        puntos,
+        cupon: conCupon ? { codigo: conCupon.cupon.codigo, descuento: conCupon.cupon.descuento } : null,
+      };
     });
   } catch (err) {
     // Dos envíos simultáneos con el mismo id: gana uno, el otro recibe la misma venta

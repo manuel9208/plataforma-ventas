@@ -123,7 +123,8 @@ export async function cambiarPin(cliente, { pinActual, pinNuevo }, ip) {
   const e = cliente.empresaId;
   const hash = await hashPin(pinNuevo);
   return conTransaccion(async (db) => {
-    if (!(await clientesRepo.guardarPin(db, e, cliente.id, hash, true))) throw new ErrorHttp(409, 'No se pudo cambiar el PIN');
+    // El cliente eligió su PIN: desde ahora la caja ya no se lo cambia en cada visita
+    if (!(await clientesRepo.guardarPin(db, e, cliente.id, hash, true, true))) throw new ErrorHttp(409, 'No se pudo cambiar el PIN');
     await bitacora(db, cliente, 'cliente.cambiar_pin', {}, ip);
     const fila = await repo.buscarParaLogin(db, e, cliente.telefono);
     return { token: firmarSesion(e, fila) };

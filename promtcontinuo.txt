@@ -5,7 +5,7 @@ Eres una experta Senior en arquitectura de software, seguridad y flujos operativ
 - Carpeta y repositorio: plataforma-ventas (nombre genérico a propósito: es marca blanca; ninguna marca va en el código, el nombre de cada empresa vive en BD).
 - Primer cliente: Clean Papos (slug "cleanpapos"): limpieza de tenis, gorras y bolsas, más venta de productos de limpieza. Varias sucursales en Sinaloa (America/Mazatlan) y Jalisco (America/Mexico_City). Segundo giro: súper/tienda (solo productos, granel, pago de servicios como luz y agua en categoría aparte). El súper usa la misma Caja. Empresa de prueba "SuperExtrella" (slug superextrella, giro súper).
 - Giro por empresa: empresas.tipo_negocio ('limpieza', 'super'). Módulos y pantallas se muestran u ocultan por giro (Servicios y Tipos de artículo solo en 'limpieza'; pestaña Notas de Caja solo en 'limpieza').
-- Negocio de Clean Papos: el cliente deja los artículos y puede abonar, liquidar o no pagar nada; paga al recoger. A un artículo se le pueden agregar VARIOS servicios. Clientes frecuentes con artículos guardados. Estado del trabajo POR SERVICIO (partida): recibido, en proceso (se muestra como "En espera"), listo, entregado (más cancelado). El estado de la nota se calcula; el estado de pago NUNCA se escribe a mano: sale de shared/calculos/saldo.js (resumenNota). Entrega con PIN unificado del cliente o PIN de la nota como respaldo, o con encargado (HECHO, sección 33). Entrega por partes. Avisos por WhatsApp y push llegan con Notificaciones. Servicios con terceros (sección 29, HECHO). Adiciones 3A y 3B HECHAS.
+- Negocio de Clean Papos: el cliente deja los artículos y puede abonar, liquidar o no pagar nada; paga al recoger. A un artículo se le pueden agregar VARIOS servicios. Clientes frecuentes con artículos guardados. Estado del trabajo POR SERVICIO (partida): recibido, en proceso (se muestra como "En espera"), listo, entregado (más cancelado). El estado de la nota se calcula; el estado de pago NUNCA se escribe a mano: sale de shared/calculos/saldo.js (resumenNota). Entrega con PIN unificado del cliente (rota en cada visita, o fijo si es PIN personal) o PIN de la nota como respaldo, o con encargado (HECHO, 33.1). Reemisión de PIN si se cae la señal. Entrega por partes. Avisos por WhatsApp y push llegan con Notificaciones. Servicios con terceros (sección 29, HECHO). Adiciones 3A y 3B HECHAS.
 - Modelo comercial: $1,500 al mes + $400 por sucursal; pago el día 20 (PAUSADO, sección 17).
 =====================================================
 2. STACK Y ENTORNO
@@ -47,6 +47,7 @@ Eres una experta Senior en arquitectura de software, seguridad y flujos operativ
 23. REGLA FIJA DE TICKETS: en NINGÚN ticket ni comprobante sale el nombre de un administrador o gerente. Solo cajero y auxiliar (nivel 4 y 5), con back/src/utils/atendio.js (nombreParaTicket(nombre, nivel)). La autorización con PIN se sigue pidiendo; la bitácora guarda quién autorizó.
 24. Sin límites artificiales: una nota no tiene tope de artículos, servicios ni productos.
 25. Módulos CERRADOS (sección 33): no se rediseñan ni se vuelven a pedir como pendientes. Solo se tocan si el usuario lo pide o si otro módulo necesita conectarse a ellos (avisando antes).
+26. Antes de dar instrucciones de despliegue, dar los grep que confirmen que las funciones nuevas existen en los archivos del usuario (ej. rotarPin, reemitirPinNota).
 =====================================================
 4. ESTRUCTURA Y PATRÓN PARA AGREGAR UN MÓDULO
 =====================================================
@@ -82,7 +83,7 @@ REGLA DE CONFIGURACIÓN: todo ajuste se define por EMPRESA y la sucursal puede s
 =====================================================
 - Roles: adminglobal(0), administrador(1), gerente(2), jefe(3), cajero(4), auxiliar(5).
 - Permisos (JSONB) en front/src/config/modulosSistema.js: pantalla.admin, pantalla.caja, empleados.gestionar, empleados.datos_laborales, catalogo.gestionar, productos.gestionar, costos.ver, servicios.gestionar, clientes.gestionar, clientes.restablecer_pin, caja.administrar, notas.gestionar, notas.editar (el back ya lo valida al corregir una nota), notas.cancelar, caja.autorizar_entrega, caja.corte_completo, configuracion.gestionar, promociones.gestionar, caja.descuentos, caja.financiar, puntos.ajustar, reportes.ver.
-- Permisos que puede recibir el JEFE: pantalla.caja, clientes.gestionar, notas.editar, caja.autorizar_entrega, caja.descuentos (agregado: el jefe autoriza descuentos manuales con su propio PIN) y caja.financiar.
+- Permisos que puede recibir el JEFE: pantalla.caja, clientes.gestionar, notas.editar, caja.autorizar_entrega, caja.descuentos (autoriza descuentos manuales con su propio PIN) y caja.financiar.
 - Cotizar con terceros: por nivel de rol en back/src/services/notas.service.js (NIVEL_MAX_COTIZAR = 2: AdminGlobal, administrador y gerente). El jefe NO cotiza.
 - Todos entran a /panel y ven solo sus tarjetas. Quien recibe un permiso de administración recibe también pantalla.admin.
 - Módulos: empleados, catalogo, productos, servicios, clientes, cajas, configuracion, promociones (candado), reportes, empresas (adminglobal), cuenta (adminglobal).
@@ -113,11 +114,11 @@ Departamentos (código 2 dígitos); SKU de 6 dígitos compartido por productos y
 10. ORDEN DE TRABAJO (decidido por el usuario)
 =====================================================
 HECHO Y CONFIRMADO: Pantalla Empresa, Configuración, Promociones Etapa 1, despliegue, Caja mejora 1 y 2, Financiado, Perfil del cliente, Pantalla del cliente Fase 1, Puntos completo, notas sin límite, login de 10 dígitos, Cupones, filtro por fechas en Notas, Servicios con terceros, Adiciones 3A y 3B, entrega parcial, descuentos manuales para el jefe, y los tres módulos CERRADOS de la sección 33:
-  ✔ PIN UNIFICADO DEL CLIENTE (completo).
+  ✔ PIN UNIFICADO DEL CLIENTE (completo: bloque 52, PIN personal, rotación por visita y reemisión por señal caída).
   ✔ REPORTES DE VENTAS (completos, con PDF y Excel).
   ✔ TICKETS E IMPRESIÓN (completos: térmica 58/80, claridad por caja, tipos de corte, impresión automática, pos-bridge, regla 23).
 SIGUE, EN ORDEN:
-1) INVENTARIO CON DESCUENTO EN VENTAS <- EN CURSO (sección 32). El usuario explicará qué debe hacer antes de la ficha.
+1) INVENTARIO CON DESCUENTO EN VENTAS <- EN CURSO (sección 32, bloque 53). El usuario explicará qué debe hacer antes de la ficha.
 2) ADICIONES: Paso 3C (ticket térmico de la adición) y 3A.2 (puntos de productos agregados al liquidar).
 3) PROMOCIONES: sellos QR y ruleta.
 4) Mi perfil de EMPLEADOS; pantalla del cliente Fases 2 y 3.
@@ -146,45 +147,50 @@ Después: cobro mensual (PAUSADO), hardware restante, Etapa 9, Notificaciones (1
 - CORS_ORIGINS sin "/" al final. VITE_* se leen al compilar.
 - Ajuste cambiado con la Caja abierta → "Los precios cambiaron": F5.
 - Producción: primero main (Render) y, en "Live", desarrollo (Vercel).
-- Números de bloque: antes de usar uno, revisar el último aplicado.
+- Números de bloque: antes de usar uno, revisar el último aplicado. Ya pasó: un prompt viejo asignaba el 49 a Inventario cuando el 49 y el 50 ya estaban usados.
+- Un service nuevo que llama una función nueva de un repository (ej. rotarPin) truena toda la operación si el repository es viejo: confirmar con grep antes de desplegar.
 =====================================================
 13. REGISTRO DE AVANCE
 =====================================================
 Marcas: [x] hecho y funcionando · [~] entregado, falta confirmar · [ ] por hacer.
 13.1 Base de datos (back/src/database/schema.sql)
-[x] Bloques 1 al 32 y 35 al 48 aplicados (47: venta_adiciones; 48: cajas.claridad_ticket; PIN unificado integrado).
+[x] Bloques 1 al 32 y 35 al 50 aplicados (47: venta_adiciones; 48: cajas.claridad_ticket; 49: cajas.densidad_impresion; 50: repite claridad_ticket, inofensivo por IF NOT EXISTS).
+[~] Bloque 52: clientes.pin_personal (sube con este despliegue). Bloque 51: revisar en schema.sql antes de usar números nuevos.
 [ ] Bloques 33 y 34: RESERVADOS (fotos y sugerencias).
-[ ] Bloque 49: INVENTARIO (sección 32).
+[ ] Bloque 53: INVENTARIO (sección 32).
 13.2 Back
 [x] Base, auth, catálogo, productos, servicios, clientes, cajas, turnos, Caja completa, Empresa, Configuración, Promociones, Financiado, Perfil del cliente, /mi-cuenta, Puntos, Cupones, filtro de fechas, servicios con cotización, Adiciones 3A.
-[x] PIN UNIFICADO: CERRADO (sección 33.1).
-[x] REPORTES: CERRADO (sección 33.2).
-[x] TICKETS E IMPRESIÓN: CERRADO (sección 33.3).
-[ ] Inventario con descuento en ventas (sección 32).
+[~] PIN UNIFICADO (33.1): back/src/services/ventas.service.js (rotación por visita, PIN personal, reemitirPin), back/src/repositories/pinEntrega.repository.js (nuevo, reemitirPinNota), back/src/repositories/clientes.repository.js (rotarPin, pin_personal), back/src/services/miCuenta.service.js. Falta confirmar en producción.
+[x] REPORTES: CERRADO (33.2).
+[x] TICKETS E IMPRESIÓN: CERRADO (33.3).
+[ ] Inventario con descuento en ventas (sección 32, bloque 53).
 [ ] Adiciones 3A.2.
 13.3 Shared (shared/calculos)
 [x] articulos.js, notas.js, configuracion.js, perfilCliente.js, puntos.js, canjePuntos.js, cupones.js, descuentos.js, saldo.js, devoluciones.js.
-[x] ticketsTermicos.js y escpos.js (CERRADOS, 33.3). periodos.js, reporteVentas.js, estadisticasVentas.js, analisisVentas.js (CERRADOS, 33.2).
+[~] ticketsTermicos.js: leyendas de PIN personal / Mi cuenta. escpos.js (CERRADO). periodos.js, reporteVentas.js, estadisticasVentas.js, analisisVentas.js (CERRADOS, 33.2).
 [ ] shared/calculos/inventario.js (sección 32).
 [ ] Ticket de la adición (3C).
 13.4 Front
 [x] Caja completa, Clientes, Mi cuenta, Cupones, filtro de fechas, Servicios con cotización, Adiciones 3B.
-[x] PIN unificado (33.1), Reportes (33.2) e Impresión (33.3): CERRADOS.
-[x] front/src/config/modulosSistema.js: caja.descuentos permitido al rol jefe (roles y defecto: administrador, gerente, jefe).
+[~] front/src/components/caja/TicketVenta.jsx: leyendas de PIN e impresión automática si un reintento trae PIN nuevo.
+[x] Reportes (33.2) e Impresión (33.3): CERRADOS.
+[x] front/src/config/modulosSistema.js: caja.descuentos permitido al rol jefe.
 [ ] Front de Inventario (sección 32).
 13.5 Producción
-[x] PIN unificado, Reportes y Tickets/Impresión subidos a main (Render y Vercel) y funcionando.
-[x] fix(front): permitir caja.descuentos al rol jefe, subido a main y desarrollo.
+[x] Reportes, Tickets/Impresión y descuentos del jefe en main (Render y Vercel).
+[~] feat(pin): pin personal, rotación por visita y reintento por señal caída → main. Luego, prueba de 4 pasos en pantalla.
 13.6 INMEDIATO
-[ ] INVENTARIO CON DESCUENTO EN VENTAS: el usuario explica qué debe hacer → ficha (32.1) ajustada → decisiones (32.2) → archivos (32.4). Luego Paso A (bloque 49 + shared + back) y Paso B (front).
+[ ] Confirmar la prueba del PIN en producción.
+[ ] INVENTARIO CON DESCUENTO EN VENTAS (bloque 53): el usuario explica qué debe hacer → ficha (32.1) ajustada → decisiones (32.2) → archivos (32.4). Luego Paso A (bloque 53 + shared + back) y Paso B (front).
 =====================================================
 14. AL EMPEZAR ESTE CHAT
 =====================================================
-1. Confirma en 3 líneas que entendiste y di el siguiente paso según la sección 13 (Inventario). No escribas código todavía. NO propongas nada de PIN, Reportes ni Tickets: están cerrados.
-2. Pide al usuario que explique qué debe hacer Inventario (cómo trabajan hoy, qué quieren controlar, quién mete mercancía, qué pasa al vender). Espera su explicación.
-3. Con su explicación, ajusta la ficha de 32.1 y pide confirmar las decisiones de 32.2 en una sola pregunta, recomendación primero.
-4. Pide en lista corta solo los archivos de 32.4. NUNCA inventes un ANTES.
-5. Después de CADA respuesta, sección 13 actualizada.
+1. Pregunta si la prueba del PIN en producción salió bien (4 pasos). Si falló, atender eso primero.
+2. Confirma en 3 líneas que entendiste y di el siguiente paso según la sección 13 (Inventario, bloque 53). No escribas código todavía. NO propongas nada de PIN, Reportes ni Tickets: están cerrados.
+3. Pide al usuario que explique qué debe hacer Inventario (cómo trabajan hoy, qué quieren controlar, quién mete mercancía, qué pasa al vender). Espera su explicación.
+4. Con su explicación, ajusta la ficha de 32.1 y pide confirmar las decisiones de 32.2 en una sola pregunta, recomendación primero.
+5. Pide en lista corta solo los archivos de 32.4. NUNCA inventes un ANTES.
+6. Después de CADA respuesta, sección 13 actualizada.
 =====================================================
 15. PANTALLA EMPRESA (SOLO ADMINGLOBAL): CONSTRUIDA
 =====================================================
@@ -252,13 +258,13 @@ $0 y fecha por definir; PATCH /caja/notas/:id/cotizacion; contacto confidencial;
 31. (FUSIONADA EN 33.1)
 =====================================================
 =====================================================
-32. INVENTARIO CON DESCUENTO EN VENTAS (EN CURSO)
+32. INVENTARIO CON DESCUENTO EN VENTAS (EN CURSO - BLOQUE 53)
 =====================================================
 NOTA: el usuario explicará al inicio del chat qué debe hacer Inventario. Lo de abajo es la PROPUESTA BASE: ajustarla a su explicación antes de programar.
 32.1 IDEA BASE (presentar como ficha y ajustar con el usuario)
 - Existencia POR SUCURSAL y POR PRODUCTO en unidad base (las presentaciones descuentan cantidad × factor).
 - Libro de movimientos (kardex): nunca "existencia = 5" a mano; todo cambio es un movimiento con tipo, cantidad (+/-), existencia resultante, costo, quién, cuándo, origen (venta, adición, devolución, cancelación, entrada, ajuste, merma, traspaso) y motivo.
-- Descuento automático DENTRO de la misma transacción de la venta (crear en back/src/services/ventas.service.js) y de la adición; FOR UPDATE de la fila de existencia para que dos cajas no vendan la última pieza.
+- Descuento automático DENTRO de la misma transacción de la venta (back/src/services/ventas.service.js) y de la adición; FOR UPDATE de la fila de existencia para que dos cajas no vendan la última pieza.
 - Reversa automática al devolver productos de mostrador o cancelar productos de una nota (entrada con el mismo costo).
 - "Permitir vender sin existencia" (Configuración, empresa/sucursal; ya existe empresa_config.permitir_venta_sin_existencia): apagado → 409 "Solo hay X de <producto>"; encendido → se vende y queda negativa (visible en reportes).
 - Bandera por producto "Controlar existencia": productos.controla_inventario YA EXISTE (BOOLEAN DEFAULT TRUE); reutilizarla, no crear otra columna.
@@ -272,17 +278,18 @@ C) Con "vender sin existencia" encendido se permite negativo; apagado se bloquea
 D) Entradas y ajustes con permiso nuevo inventario.gestionar (administrador y gerente); ver existencias con productos.gestionar. SÍ.
 E) Costo promedio ponderado en cada entrada; la venta copia ese costo. SÍ.
 F) Traspasos entre sucursales y conteos físicos: etapa posterior. SÍ.
-32.3 BLOQUE 49 (propuesta): producto_existencias (empresa_id, sucursal_id, producto_id, cantidad NUMERIC(14,3), costo_promedio NUMERIC(18,6), UNIQUE compuesto), inventario_movimientos (UUID, empresa_id, sucursal_id, producto_id, tipo, cantidad, existencia_resultante, costo, origen_tipo, origen_id, usuario_id, motivo, creado_en; UNIQUE (empresa_id, origen_tipo, origen_id, producto_id); índices por empresa/sucursal/producto/fecha). Reutilizar productos.controla_inventario.
+32.3 BLOQUE 53 (propuesta): producto_existencias (empresa_id, sucursal_id, producto_id, cantidad NUMERIC(14,3), costo_promedio NUMERIC(18,6), UNIQUE compuesto), inventario_movimientos (UUID, empresa_id, sucursal_id, producto_id, tipo, cantidad, existencia_resultante, costo, origen_tipo, origen_id, usuario_id, motivo, creado_en; UNIQUE (empresa_id, origen_tipo, origen_id, producto_id); índices por empresa/sucursal/producto/fecha). Reutilizar productos.controla_inventario.
 32.4 ARCHIVOS A PEDIR (versión ACTUAL): back/src/database/schema.sql (bloques de productos, presentaciones, producto_sucursal y empresa_config/sucursal_config), shared/calculos/configuracion.js, back/src/repositories/ventas.repository.js, back/src/services/ventas.service.js, back/src/repositories/notas.repository.js, back/src/repositories/productos.repository.js y back/src/services/productos.service.js. (Para reversas: también los services de devoluciones/cancelaciones y el de adiciones, pedirlos cuando toque.)
 =====================================================
 33. MÓDULOS TERMINADOS Y CERRADOS (confirmados en pantalla y en producción)
 =====================================================
 33.1 PIN UNIFICADO DEL CLIENTE — 100% TERMINADO
 - Un solo PIN del cliente para /mi-cuenta y para recoger en mostrador. El PIN al azar de la nota sigue valiendo como respaldo (tickets anteriores). Encargado con caja.autorizar_entrega como tercera vía.
-- Origen del PIN ('ticket', 'gerente', 'cliente'); rotación automática de claves provisionales; clave personal fija. Ticket: "Tu PIN de acceso" vs "Usa tu PIN personal".
+- Bloque 52: clientes.pin_personal. TODA nota con servicios lleva su PIN impreso. Si pin_personal = FALSE, ese PIN se vuelve también el PIN de "Mi cuenta" (rota en cada visita, rotarPin). Si pin_personal = TRUE (el cliente lo cambió), su PIN no se toca y el ticket le recuerda que también puede usarlo.
+- Señal caída: si la venta se reintenta dentro de 15 min, se emite un PIN nuevo (reemitirPinNota en back/src/repositories/pinEntrega.repository.js); bitácora nota.reemitir_pin; TicketVenta lo imprime automáticamente.
 - Intentos contados por nota (entrega:<venta>) y por cliente (pin_cliente:<cliente>), 5 en 15 min. Bitácora guarda metodo y pinUsado ('cliente'|'nota'), nunca el PIN.
 - Candado: el PIN provisional no canjea puntos sin PIN personal o encargado.
-- Archivos: back/src/utils/pin.js, back/src/services/entregas.service.js, back/src/repositories/entregas.repository.js (datosParaEntrega trae cliente_id y cliente_pin_hash), back/src/services/clientes.service.js, back/src/repositories/clientes.repository.js, back/src/services/autorizacion.service.js; front: TicketVenta, ModalEntrega, PuntosEnCobro, SeccionPin, MiCuenta, ModalPinCliente.
+- Archivos: back/src/database/schema.sql (bloque 52), back/src/utils/pin.js, back/src/services/ventas.service.js, back/src/repositories/pinEntrega.repository.js, back/src/services/entregas.service.js, back/src/repositories/entregas.repository.js, back/src/services/clientes.service.js, back/src/repositories/clientes.repository.js, back/src/services/miCuenta.service.js, back/src/services/autorizacion.service.js, shared/calculos/ticketsTermicos.js; front: TicketVenta, ModalEntrega, PuntosEnCobro, SeccionPin, MiCuenta, ModalPinCliente.
 33.2 REPORTES DE VENTAS — 100% TERMINADO
 - Filtros: periodo (día, semana, mes, año, rango), sucursales, empleado, tipo de nota y qué se vendió. Hora de cada sucursal.
 - Tarjetas (vendido, abonado, pendiente, dinero que entró, por cobrar de días anteriores), desglose, totales por sucursal, tabla paginada con columnas elegibles y detalle por nota, consumo (servicios por tipo, productos, extras, lo que no se vendió), análisis (empleados, días, clientes, cancelaciones, motivos, cobranza por antigüedad, descuentos), estadísticas (comparativas, meta por sucursal, ventas por hora).

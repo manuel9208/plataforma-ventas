@@ -1606,3 +1606,14 @@ OR (correccion_de_pago_id IS NOT NULL AND monto <> 0 AND correccion_motivo IS NO
 ),
 ADD CONSTRAINT venta_pagos_correccion_fk FOREIGN KEY (correccion_de_pago_id, empresa_id) REFERENCES venta_pagos(id, empresa_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_venta_pagos_correccion ON venta_pagos (correccion_de_pago_id, (monto > 0)) WHERE correccion_de_pago_id IS NOT NULL;
+
+-- ============ BLOQUE 52: PIN PERSONAL DEL CLIENTE ============
+-- TRUE = el cliente eligió su PIN en "Mi cuenta". FALSE = lo dio el sistema o un encargado (cambia en cada visita).
+ALTER TABLE clientes ADD COLUMN IF NOT EXISTS pin_personal BOOLEAN NOT NULL DEFAULT FALSE;
+-- Clientes que ya cambiaron su PIN: su último movimiento de PIN en la bitácora fue "cliente.cambiar_pin"
+UPDATE clientes c SET pin_personal = TRUE
+WHERE c.pin_hash IS NOT NULL AND NOT c.pin_personal
+AND (SELECT b.accion FROM bitacora b
+     WHERE b.empresa_id = c.empresa_id AND b.entidad = 'cliente' AND b.entidad_uuid = c.id
+       AND b.accion IN ('cliente.cambiar_pin', 'cliente.restablecer_pin', 'cliente.crear_pin')
+     ORDER BY b.creado_en DESC, b.id DESC LIMIT 1) = 'cliente.cambiar_pin';
