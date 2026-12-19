@@ -39,7 +39,7 @@ export async function nombresPartidas(db, empresaId, ids) {
     `SELECT vp.id, vp.nombre, pa.marca, pa.color
      FROM venta_partidas vp
      LEFT JOIN partida_articulos pa ON pa.partida_id = vp.id AND pa.empresa_id = vp.empresa_id
-     WHERE vp.empresa_id = $1 AND vp.id = ANY($2::bigint[]) ORDER BY vp.orden`,
+     WHERE vp.empresa_id = $1 AND vp.id = ANY($2::uuid[]) ORDER BY vp.orden`,
     [empresaId, ids]
   );
   return r.rows.map((f) => {
