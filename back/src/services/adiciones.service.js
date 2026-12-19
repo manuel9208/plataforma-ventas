@@ -12,6 +12,7 @@ import * as ventasRepo from '../repositories/ventas.repository.js';
 import * as notasRepo from '../repositories/notas.repository.js';
 import * as listaRepo from '../repositories/notasLista.repository.js';
 import * as turnosRepo from '../repositories/turnos.repository.js';
+import { descontarVenta } from './inventario.service.js';
 
 // Mientras quede algún servicio sin entregar (ni cancelar), la nota admite agregados
 const SIN_ENTREGAR = ['recibido', 'en_proceso', 'listo'];
@@ -128,6 +129,7 @@ export async function agregar(actor, ventaId, datos, ip) {
       // Lo nuevo continúa la numeración de la nota
       const ordenes = await repo.ultimosOrdenes(db, e, ventaId);
       await ventasRepo.insertarPartidas(db, e, ventaId, actor.id, productos, { ordenInicial: ordenes.partidas });
+      await descontarVenta(db, { empresaId: e, sucursalId, ventaId, actor });
       let orden = ordenes.partidas + productos.length;
 
       const articuloIds = [];

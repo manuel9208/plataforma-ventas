@@ -48,10 +48,10 @@ export async function insertarEntrega(db, empresaId, x) {
   exigirEmpresa(empresaId);
   const r = await db.query(
     `INSERT INTO venta_entregas
-       (id, empresa_id, venta_id, sucursal_id, turno_id, caja_id, usuario_id, metodo, autorizado_por, recoge_nombre, motivo, articulos)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       (id, empresa_id, venta_id, sucursal_id, turno_id, caja_id, usuario_id, metodo, autorizado_por, recoge_nombre, motivo, articulos, pin_usado)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      ON CONFLICT (id) DO NOTHING RETURNING id`,
-    [x.id, empresaId, x.ventaId, x.sucursalId, x.turnoId, x.cajaId, x.usuarioId, x.metodo, x.autorizadoPor, x.recoge, x.motivo, x.articulos]
+    [x.id, empresaId, x.ventaId, x.sucursalId, x.turnoId, x.cajaId, x.usuarioId, x.metodo, x.autorizadoPor, x.recoge, x.motivo, x.articulos, x.pinUsado ?? null]
   );
   return r.rowCount > 0;
 }

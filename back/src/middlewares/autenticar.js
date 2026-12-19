@@ -15,7 +15,9 @@ export async function autenticar(req, _res, next) {
     if (global?.gid) {
       const admin = await adminsGlobales.obtener(pool, global.gid);
       if (!admin || !admin.activo || !req.empresa) throw new ErrorHttp(401, 'No autorizado');
-      req.usuario = await construirActorGlobal(req.empresa.id, admin);
+      const actor = await construirActorGlobal(req.empresa.id, admin);
+      // Regla del proyecto: el administrador global no tiene restricciones (solo en memoria, nunca se guarda en BD)
+      req.usuario = { ...actor, esGlobal: true, permisos: { '*': true } };
       return next();
     }
 

@@ -11,8 +11,11 @@ export const PANTALLAS = [
   { id: 'caja', ruta: '/caja', permiso: 'pantalla.caja', roles: TODOS_LOS_ROLES },
 ];
 
+// El administrador global no tiene restricciones: él otorga los permisos
+export const esAdminGlobal = (usuario) => usuario?.rol === 'adminglobal';
+
 export const pantallasDe = (usuario) =>
-  PANTALLAS.filter((p) => p.roles.includes(usuario.rol) && tienePermiso(usuario.permisos, p.permiso));
+  PANTALLAS.filter((p) => p.roles.includes(usuario.rol) && (esAdminGlobal(usuario) || tienePermiso(usuario.permisos, p.permiso)));
 
 export const puedeEntrarA = (usuario, id) => pantallasDe(usuario).some((p) => p.id === id);
 

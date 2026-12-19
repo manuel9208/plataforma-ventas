@@ -1,4 +1,4 @@
-import { UNIDADES, generarCodigoInterno } from '@plataforma/calculos';
+import { UNIDADES, generarCodigoInterno, costoPorUnidadBase } from '@plataforma/calculos';
 import { pool, conTransaccion } from '../config/db.js';
 import { ErrorHttp } from '../utils/errores.js';
 import { tienePermiso } from '../utils/permisos.js';
@@ -11,6 +11,24 @@ import * as ser from '../serializers/productos.serializer.js';
 import * as catalogoSer from '../serializers/catalogo.serializer.js';
 
 const verCostos = (actor) => tienePermiso(actor.permisos, 'costos.ver');
+
+// ¿El body trae algún costo (directo o por presentación)?
+const traeCosto = (datos) => datos.costo !== undefined || datos.costoPresentacion !== undefined;
+
+// Costo por unidad base. Si se capturó por presentación ($120 la caja de 12), se convierte aquí ($10 la pieza).
+// "presentaciones" son las del body o las guardadas; se busca por nombre (único por producto).
+function resolverCosto(datos, presentaciones) {
+  if (datos.costoPresentacion === undefined) return datos.costo;
+  if (datos.costoPresentacion === null) return null;
+  const { monto, presentacion } = datos.costoPresentacion;
+  const p = (presentaciones ?? []).find((x) => x.nombre.toLowerCase() === presentacion.toLowerCase());
+  if (!p) throw new ErrorHttp(400, `La presentación "${presentacion}" no existe en este producto`);
+  try {
+    return costoPorUnidadBase(monto, p.factor);
+  } catch (err) {
+    throw new ErrorHttp(400, err.message);
+  }
+}
 
 function traducirError(err) {
   if (err.code !== '23505') return err;
@@ -49,8 +67,7 @@ function validarPresentaciones(unidadBase, lista) {
   if (bases[0].unidad !== unidadBase) {
     throw new ErrorHttp(400, 'La unidad de la presentación base debe ser la unidad base del producto');
   }
-  if (!lista.some((p) => p.seVende)) throw new ErrorHttp(400, 'Marca al menos una presentación como "se vende"');
-
+  // Un producto puede no venderse (material de uso interno para recetas). Si una presentación se vende, sí necesita precio.
   const nombres = new Set();
   const codigos = new Set();
   for (const p of lista) {
@@ -288,8 +305,11 @@ export async function obtener(actor, id) {
 
 export async function crear(actor, datos, ip) {
   const ver = verCostos(actor);
-  if (datos.costo != null && !ver) throw new ErrorHttp(403, 'No tienes permiso para registrar costos');
+  if ((datos.costo != null || datos.costoPresentacion != null) && !ver) {
+    throw new ErrorHttp(403, 'No tienes permiso para registrar costos');
+  }
   validarPresentaciones(datos.unidadBase, datos.presentaciones);
+  const costo = resolverCosto(datos, datos.presentaciones);
   const sucursalIds = validarSucursalesPayload(actor, datos.sucursales);
 
   try {
@@ -307,7 +327,7 @@ export async function crear(actor, datos, ip) {
         departamentoId: datos.departamentoId,
         tasaIvaId: datos.tasaIvaId,
         unidadBase: datos.unidadBase,
-        costo: datos.costo ?? null,
+        costo: costo ?? null,
         mermaEsperadaPct: datos.mermaEsperadaPct ?? 0,
         controlaInventario: datos.controlaInventario ?? true,
         llevaCaducidad: datos.llevaCaducidad ?? false,
@@ -317,7 +337,16 @@ export async function crear(actor, datos, ip) {
       await sincronizar(db, actor, id, datos);
 
       const d = await cargarDetalle(db, actor, id);
-      await bitacora(db, actor, 'producto.crear', id, sucursalIds[0], null, ser.producto(d), ip);
+      await bitacora(
+        db,
+        actor,
+        'producto.crear',
+        id,
+        sucursalIds[0],
+        null,
+        { ...ser.producto(d), ...(datos.costoPresentacion ? { costoCapturado: { ...datos.costoPresentacion, porUnidadBase: costo } } : {}) },
+        ip
+      );
       return d;
     });
     return ser.producto(detalle, { verCostos: ver });
@@ -328,7 +357,7 @@ export async function crear(actor, datos, ip) {
 
 export async function actualizar(actor, id, datos, ip) {
   const ver = verCostos(actor);
-  if (datos.costo !== undefined && !ver) throw new ErrorHttp(403, 'No tienes permiso para editar costos');
+  if (traeCosto(datos) && !ver) throw new ErrorHttp(403, 'No tienes permiso para editar costos');
   if (datos.activo === false && !datos.motivoBaja) throw new ErrorHttp(400, 'Indica el motivo de la baja');
   if (Boolean(datos.presentaciones) !== Boolean(datos.sucursales)) {
     throw new ErrorHttp(400, 'Las presentaciones y las sucursales se envían juntas');
@@ -367,9 +396,11 @@ export async function actualizar(actor, id, datos, ip) {
       }
       if (datos.presentaciones) validarPresentaciones(unidadBase, datos.presentaciones);
 
-      if (datos.costo !== undefined) {
-        campos.costo_ultimo = datos.costo;
-        if (datos.costo === null || antes.costo_promedio === null) campos.costo_promedio = datos.costo;
+      if (traeCosto(datos)) {
+        // Factor de las presentaciones del body (pueden ser nuevas) o de las ya guardadas
+        const costo = resolverCosto(datos, datos.presentaciones ?? antes.presentaciones);
+        campos.costo_ultimo = costo;
+        if (costo === null || antes.costo_promedio === null) campos.costo_promedio = costo;
       }
 
       if (datos.activo !== undefined && datos.activo !== antes.activo) {
@@ -395,7 +426,19 @@ export async function actualizar(actor, id, datos, ip) {
         id,
         d.sucursales[0]?.sucursal_id ?? null,
         ser.producto(antes),
-        { ...ser.producto(d), ...(campos.costo_ultimo !== undefined ? { costoActualizado: true } : {}) },
+        {
+          ...ser.producto(d),
+          ...(campos.costo_ultimo !== undefined
+            ? {
+                costoActualizado: true,
+                costo: {
+                  anterior: antes.costo_ultimo === null ? null : Number(antes.costo_ultimo),
+                  nuevo: campos.costo_ultimo,
+                  capturado: datos.costoPresentacion ?? null,
+                },
+              }
+            : {}),
+        },
         ip
       );
       return d;

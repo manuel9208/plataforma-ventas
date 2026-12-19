@@ -18,7 +18,7 @@ const ETIQUETAS = {
   marca: 'Marca',
   departamentoId: 'Departamento',
   tasaIvaId: 'IVA',
-  unidadBase: 'Cómo se vende',
+  unidadBase: 'Unidad de medida',
   presentaciones: 'Precios y presentaciones',
   sucursales: 'Sucursales',
 };
@@ -100,7 +100,7 @@ export default function FormularioProducto({ producto, opciones, onGuardar, onCe
       }
     >
       <form id="form-producto" onSubmit={enviar} className="space-y-6">
-        <Seccion titulo="¿Qué vendes?">
+        <Seccion titulo="Producto">
           {editando && (
             <p className="text-sm text-neutral-500">
               SKU <span className="font-semibold text-neutral-800">{producto.sku}</span>
@@ -117,7 +117,7 @@ export default function FormularioProducto({ producto, opciones, onGuardar, onCe
             ))}
           </Selector>
           <div>
-            <Selector etiqueta="¿Cómo se vende? *" value={f.unidadBase} onChange={(e) => cambiarUnidadBase(e.target.value)} required>
+            <Selector etiqueta="Unidad de medida *" value={f.unidadBase} onChange={(e) => cambiarUnidadBase(e.target.value)} required>
               {opciones.unidades.map((u) => (
                 <option key={u.clave} value={u.clave}>
                   {u.nombre}
@@ -131,24 +131,26 @@ export default function FormularioProducto({ producto, opciones, onGuardar, onCe
             onCambiar={actualizarBase}
             unidad={nombreUnidad(f.unidadBase).toLowerCase()}
             etiquetaPrecio={`Precio por ${nombreUnidad(f.unidadBase).toLowerCase()} *`}
+            conPrecio={f.seVende}
           />
         </Seccion>
 
-        <Seccion titulo="¿También lo vendes en caja, cartón o paquete?">
+        <Seccion titulo={f.seVende ? '¿También lo vendes en caja, cartón o paquete?' : '¿Lo compras en caja, galón o paquete?'}>
           <EditorPresentaciones
             valor={f.presentaciones}
             onCambiar={(v) => set('presentaciones', v)}
             unidades={opciones.unidades}
             unidadBase={f.unidadBase}
+            conPrecio={f.seVende}
           />
         </Seccion>
 
-        <Seccion titulo="¿En qué sucursales se vende?">
+        <Seccion titulo={f.seVende ? '¿En qué sucursales se vende?' : '¿En qué sucursales se usa?'}>
           <EditorSucursales
             sucursales={opciones.sucursales}
             valor={f.sucursales}
             onCambiar={(v) => set('sucursales', v)}
-            presentaciones={f.presentaciones}
+            presentaciones={f.seVende ? f.presentaciones : []}
             onPrecio={ponerPrecioSucursal}
             unidadNombre={nombreUnidad(f.unidadBase)}
             moneda={empresa.moneda}
@@ -163,15 +165,17 @@ export default function FormularioProducto({ producto, opciones, onGuardar, onCe
               </option>
             ))}
           </Selector>
-          <Interruptor
-            etiqueta="Mostrar en la pantalla pública"
-            descripcion="Los visitantes lo ven en el catálogo de su sucursal."
-            valor={f.visiblePublico}
-            onCambiar={(v) => set('visiblePublico', v)}
-          />
+          {f.seVende && (
+            <Interruptor
+              etiqueta="Mostrar en la pantalla pública"
+              descripcion="Los visitantes lo ven en el catálogo de su sucursal."
+              valor={f.visiblePublico}
+              onCambiar={(v) => set('visiblePublico', v)}
+            />
+          )}
           <Interruptor
             etiqueta="Controlar inventario"
-            descripcion="Descuenta la existencia cuando se vende."
+            descripcion={f.seVende ? 'Descuenta la existencia cuando se vende.' : 'Descuenta la existencia cuando un servicio que lo usa queda Listo.'}
             valor={f.controlaInventario}
             onCambiar={(v) => set('controlaInventario', v)}
           />

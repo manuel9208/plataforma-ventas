@@ -22,6 +22,8 @@ import * as notasRepo from '../repositories/notas.repository.js';
 import * as clientesRepo from '../repositories/clientes.repository.js';
 import * as intentosRepo from '../repositories/intentos.repository.js';
 import * as ajustesRepo from '../repositories/ajustes.repository.js';
+import { consumirServicios, regresarServicios } from './inventario.service.js';
+import { avisarArticulosListos } from './notificaciones.service.js';
 import { notaLista, notaDetalle, reciboCobro } from '../serializers/notas.serializer.js';
 
 const MAX_DIAS_PROMESA = 365;
@@ -283,7 +285,18 @@ export async function cambiarEstado(actor, ventaId, { estado, partidaIds, motivo
       await repo.cambiarEstado(db, e, f.partida_id, nuevo, actor.id);
       await repo.registrarCambioEstado(db, e, { partidaId: f.partida_id, anterior: f.estado_trabajo, nuevo, usuarioId: actor.id, motivo });
     }
+    // Inventario: "Listo" descuenta los insumos del servicio y sus extras; volver de "Listo" a "En espera" los regresa
+    if (nuevo === 'listo') {
+      await consumirServicios(db, { empresaId: e, sucursalId: v.sucursal_id, ventaId, partidaIds: cambios.map((f) => f.partida_id), actor });
+    } else {
+      const eranListos = cambios.filter((f) => f.estado_trabajo === 'listo').map((f) => f.partida_id);
+      await regresarServicios(db, { empresaId: e, ventaId, partidaIds: eranListos, actor });
+    }
     await bitacora(db, actor, 'nota.estado', ventaId, v.sucursal_id, null, { estado: nuevo, articulos: cambios.length, motivo: motivo ?? null }, ip);
+    // Aviso por WhatsApp (agrupado); nunca rompe el cambio de estado
+    if (nuevo === 'listo') {
+      await avisarArticulosListos(db, { empresaId: e, ventaId, partidaIds: cambios.map((f) => f.partida_id) });
+    }
 
     return { ...(await cargarDetalle(db, actor, ventaId)), puedeGestionar: puedeGestionar(actor), puedeEditar: puedeEditar(actor) };
   });

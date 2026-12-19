@@ -1,0 +1,2 @@
+// Cómo se entregó una nota. pin_sin_detalle = con PIN, pero de antes de que se guardara cuál PIN fue.
+export const TIPOS_ENTREGA = ['pin_cliente', 'pin_ticket', 'encargado', 'sin_pin', 'pin_sin_detalle'];

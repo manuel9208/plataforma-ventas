@@ -36,6 +36,9 @@ import { autorizarCanje, aplicarCanje, registrarCanje } from './canjePuntos.serv
 import { aplicarCupon, registrarUsoCupon, verificarCupon } from './cuponesCaja.service.js';
 import * as cuponesRepo from '../repositories/cupones.repository.js';
 import * as pinEntregaRepo from '../repositories/pinEntrega.repository.js';
+import { descontarVenta } from './inventario.service.js';
+import { cifrar } from '../utils/cifrado.js';
+import { avisarDeNota } from './notificaciones.service.js';
 
 const MAX_DIAS_PROMESA = 365;
 const MINUTOS_REEMITIR_PIN = 15;
@@ -450,6 +453,7 @@ export async function crear(actor, datos, ip) {
 
       // Primero los productos (se entregan al cobrar), luego cada servicio con sus extras
       await repo.insertarPartidas(db, e, datos.id, actor.id, productos);
+      await descontarVenta(db, { empresaId: e, sucursalId, ventaId: datos.id, actor });
       let orden = productos.length;
       // Los artículos de la nota (cada uno agrupa sus servicios); sin artículos queda como siempre
       const articuloIds = [];
@@ -536,6 +540,16 @@ export async function crear(actor, datos, ip) {
         },
         ip,
       });
+
+      // Aviso por WhatsApp: nunca rompe la venta (usa SAVEPOINT). El PIN viaja cifrado y nunca va a la bitácora.
+      if (servicios.length && clienteId) {
+        await avisarDeNota(db, {
+          empresaId: e,
+          ventaId: datos.id,
+          evento: 'nota_recibida',
+          pinCifrado: conPin ? cifrar(pin) : null,
+        });
+      }
 
       return {
         ...(await cargarVenta(db, e, datos.id)),

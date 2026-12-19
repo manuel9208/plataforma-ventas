@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { configurarAlExpirar } from '../utils/apiFetch.js';
 import * as authService from '../services/auth.service.js';
 import * as empresaService from '../services/empresa.service.js';
+import { esAdminGlobal } from '../utils/permisos.js';
 
 const Ctx = createContext(null);
 export const useAuth = () => useContext(Ctx);
@@ -66,7 +67,8 @@ export function AuthProvider({ children }) {
         sucursales: sesion?.sucursales ?? [],
         // Claves de los módulos que la empresa tiene encendidos (solo ocultan opciones; el servidor decide)
         modulos,
-        tieneModulo: (clave) => modulos.includes(clave),
+        // El administrador global ve todos los módulos aunque la empresa no los tenga contratados
+        tieneModulo: (clave) => esAdminGlobal(sesion?.usuario) || modulos.includes(clave),
         cargando,
         errorEmpresa,
         entrar,

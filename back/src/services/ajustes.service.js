@@ -10,6 +10,7 @@ import { autorizar } from './autorizacion.service.js';
 import { liberarCuponSiCancelada } from './cuponesCaja.service.js';
 import { devolverCanjePorCancelacion, revertirSeguro } from './puntos.service.js';
 import { cargarDetalle } from './notas.service.js';
+import { reingresar } from './inventario.service.js';
 import { comprobante } from '../serializers/ajustes.serializer.js';
 
 const PERMISO = 'notas.cancelar';
@@ -131,6 +132,13 @@ export async function cancelar(actor, ventaId, datos, ip) {
     const ids = [...elegidas.map((f) => f.id), ...extras.map((f) => f.id)];
     if ((await repo.marcarPartidas(db, e, ids, datos.id)) !== ids.length) {
       throw new ErrorHttp(409, 'La nota cambió mientras se cancelaba. Vuelve a intentarlo.');
+    }
+    // Los productos cancelados regresan al inventario (todo lo que falte por regresar)
+    if (productos.length) {
+      await reingresar(db, {
+        empresaId: e, ventaId, ajusteId: datos.id, tipo: 'reingreso_cancelacion',
+        lineas: productos.map((f) => ({ partidaId: f.id, cantidad: null })), actor,
+      });
     }
     if (servicios.length) {
       if ((await repo.cancelarServicios(db, e, servicios.map((f) => f.id))) !== servicios.length) {

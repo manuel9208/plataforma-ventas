@@ -5,6 +5,8 @@ import { env } from './src/config/env.js';
 import { origenPermitido } from './src/utils/origenesPermitidos.js';
 import { crearRouterPrincipal } from './src/routes/index.js';
 import { asignarRequestId, noEncontrado, manejarErrores } from './src/middlewares/manejarErrores.js';
+import { reconectarLineas } from './src/services/whatsappBaileys.service.js';
+import { procesarColaEnvios } from './src/services/notificaciones.service.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -27,4 +29,23 @@ app.use(await crearRouterPrincipal());
 app.use(noEncontrado);
 app.use(manejarErrores);
 
-app.listen(env.PORT, () => console.log(`Servidor listo en el puerto ${env.PORT}`));
+app.listen(env.PORT, () => {
+  console.log(`Servidor listo en el puerto ${env.PORT}`);
+
+  // WhatsApp: vuelve a levantar las líneas que estaban conectadas
+  reconectarLineas().catch((e) => console.error('Reconexión WhatsApp:', e.message));
+
+  // Worker de envío: cada 15 s, sin solaparse si una vuelta tarda más
+  let enCurso = false;
+  setInterval(async () => {
+    if (enCurso) return;
+    enCurso = true;
+    try {
+      await procesarColaEnvios();
+    } catch (e) {
+      console.error('Cola WhatsApp:', e.message);
+    } finally {
+      enCurso = false;
+    }
+  }, 15_000).unref();
+});

@@ -1617,3 +1617,390 @@ AND (SELECT b.accion FROM bitacora b
      WHERE b.empresa_id = c.empresa_id AND b.entidad = 'cliente' AND b.entidad_uuid = c.id
        AND b.accion IN ('cliente.cambiar_pin', 'cliente.restablecer_pin', 'cliente.crear_pin')
      ORDER BY b.creado_en DESC, b.id DESC LIMIT 1) = 'cliente.cambiar_pin';
+
+-- ============ BLOQUE 53: QUE PIN SE USO EN CADA ENTREGA ============
+-- 'cliente' = PIN propio del cliente; 'nota' = PIN del ticket. NULL = sin PIN, con encargado, o entrega vieja sin ese dato.
+ALTER TABLE venta_entregas ADD COLUMN IF NOT EXISTS pin_usado TEXT CHECK (pin_usado IN ('cliente', 'nota'));
+ALTER TABLE venta_entregas DROP CONSTRAINT IF EXISTS venta_entregas_pin_usado_metodo;
+ALTER TABLE venta_entregas ADD CONSTRAINT venta_entregas_pin_usado_metodo CHECK (pin_usado IS NULL OR metodo = 'pin');
+-- Rescata el dato de la bitácora en las entregas que ya lo tenían anotado (desde el PIN unificado)
+UPDATE venta_entregas en SET pin_usado = b.despues->>'pinUsado'
+FROM bitacora b
+WHERE en.pin_usado IS NULL AND en.metodo = 'pin'
+  AND b.empresa_id = en.empresa_id AND b.accion = 'nota.entregar' AND b.entidad = 'venta'
+  AND b.entidad_uuid = en.venta_id
+  AND b.despues->>'entregaId' = en.id::text
+  AND b.despues->>'pinUsado' IN ('cliente', 'nota');
+
+-- ============ BLOQUE 54: INVENTARIO - MODULO E INSUMOS ============
+INSERT INTO catalogo_modulos (clave, nombre, descripcion, cobro, precio_sugerido, es_base, orden) VALUES
+('inventario', 'Inventario y recetas', 'Insumos, recetas por servicio, existencias por sucursal y movimientos', 'empresa', 0, FALSE, 9)
+ON CONFLICT (clave) DO NOTHING;
+
+-- Materias primas (limpiadores, tintas, agujetas...). La receta y la existencia usan la misma unidad del insumo.
+CREATE TABLE IF NOT EXISTS insumos (
+  id BIGSERIAL PRIMARY KEY,
+  empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+  codigo TEXT CHECK (char_length(codigo) BETWEEN 1 AND 30),
+  nombre TEXT NOT NULL CHECK (char_length(nombre) BETWEEN 2 AND 100),
+  descripcion TEXT CHECK (char_length(descripcion) <= 300),
+  unidad TEXT NOT NULL CHECK (unidad IN ('ml', 'l', 'g', 'kg', 'pz', 'par', 'cm', 'm')),
+  costo_ultimo NUMERIC(14,6) NOT NULL DEFAULT 0 CHECK (costo_ultimo >= 0),
+  costo_promedio NUMERIC(14,6) NOT NULL DEFAULT 0 CHECK (costo_promedio >= 0),
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  baja_en TIMESTAMPTZ,
+  baja_motivo TEXT CHECK (char_length(baja_motivo) <= 200),
+  baja_por BIGINT,
+  creado_por BIGINT,
+  actualizado_por BIGINT,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (id, empresa_id),
+  FOREIGN KEY (baja_por, empresa_id) REFERENCES usuarios(id, empresa_id),
+  FOREIGN KEY (creado_por, empresa_id) REFERENCES usuarios(id, empresa_id),
+  FOREIGN KEY (actualizado_por, empresa_id) REFERENCES usuarios(id, empresa_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_insumos_nombre ON insumos (empresa_id, lower(nombre)) WHERE activo;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_insumos_codigo ON insumos (empresa_id, codigo) WHERE codigo IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_insumos_lista ON insumos (empresa_id, activo, nombre);
+
+-- ============ BLOQUE 55: RECETAS (SERVICIO + TIPO DE ARTICULO -> INSUMOS) ============
+-- sucursal_id NULL = receta base de la empresa. Con valor = receta propia de esa sucursal.
+-- Si la sucursal tiene receta para un servicio + tipo, se usa SOLO la suya (reemplaza completa a la base).
+CREATE TABLE IF NOT EXISTS servicio_insumos (
+  id BIGSERIAL PRIMARY KEY,
+  empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+  servicio_id BIGINT NOT NULL,
+  tipo_articulo_id BIGINT NOT NULL,
+  sucursal_id BIGINT,
+  insumo_id BIGINT NOT NULL,
+  cantidad NUMERIC(14,4) NOT NULL CHECK (cantidad > 0),
+  merma_pct NUMERIC(5,2) NOT NULL DEFAULT 0 CHECK (merma_pct >= 0 AND merma_pct <= 100),
+  actualizado_por BIGINT,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (id, empresa_id),
+  FOREIGN KEY (servicio_id, empresa_id) REFERENCES servicios(id, empresa_id),
+  FOREIGN KEY (tipo_articulo_id, empresa_id) REFERENCES tipos_articulo(id, empresa_id),
+  FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id),
+  FOREIGN KEY (insumo_id, empresa_id) REFERENCES insumos(id, empresa_id),
+  FOREIGN KEY (actualizado_por, empresa_id) REFERENCES usuarios(id, empresa_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_empresa
+  ON servicio_insumos (empresa_id, servicio_id, tipo_articulo_id, insumo_id) WHERE sucursal_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_sucursal
+  ON servicio_insumos (empresa_id, sucursal_id, servicio_id, tipo_articulo_id, insumo_id) WHERE sucursal_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_receta_servicio ON servicio_insumos (empresa_id, servicio_id, tipo_articulo_id);
+CREATE INDEX IF NOT EXISTS idx_receta_insumo ON servicio_insumos (empresa_id, insumo_id);
+
+-- ============ BLOQUE 56: EXISTENCIAS POR SUCURSAL (PRODUCTOS E INSUMOS) ============
+-- Cada fila es de un producto (en su unidad base) o de un insumo, nunca de ambos.
+-- Puede quedar en negativo si la empresa permite vender sin existencia.
+CREATE TABLE IF NOT EXISTS inventario_existencias (
+  id BIGSERIAL PRIMARY KEY,
+  empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+  sucursal_id BIGINT NOT NULL,
+  producto_id BIGINT,
+  insumo_id BIGINT,
+  existencia NUMERIC(14,4) NOT NULL DEFAULT 0,
+  -- Solo para insumos; el mínimo de los productos ya vive en producto_sucursal.stock_minimo
+  stock_minimo NUMERIC(14,4) NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0),
+  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (num_nonnulls(producto_id, insumo_id) = 1),
+  CHECK (producto_id IS NULL OR stock_minimo = 0),
+  FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id),
+  FOREIGN KEY (producto_id, empresa_id) REFERENCES productos(id, empresa_id),
+  FOREIGN KEY (insumo_id, empresa_id) REFERENCES insumos(id, empresa_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_existencia_producto
+  ON inventario_existencias (empresa_id, sucursal_id, producto_id) WHERE producto_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_existencia_insumo
+  ON inventario_existencias (empresa_id, sucursal_id, insumo_id) WHERE insumo_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_existencias_sucursal ON inventario_existencias (empresa_id, sucursal_id);
+
+-- ============ BLOQUE 57: MOVIMIENTOS DE INVENTARIO (KARDEX) ============
+-- cantidad lleva signo: + entra, - sale. "clave" evita descontar dos veces lo mismo (reintentos).
+CREATE TABLE IF NOT EXISTS inventario_movimientos (
+  id BIGSERIAL PRIMARY KEY,
+  empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+  sucursal_id BIGINT NOT NULL,
+  producto_id BIGINT,
+  insumo_id BIGINT,
+  tipo TEXT NOT NULL CHECK (tipo IN (
+    'inventario_inicial', 'compra', 'ajuste_entrada', 'traspaso_entrada', 'devolucion_venta', 'reingreso_cancelacion',
+    'venta', 'consumo_servicio', 'merma', 'ajuste_salida', 'traspaso_salida')),
+  cantidad NUMERIC(14,4) NOT NULL CHECK (cantidad <> 0),
+  existencia_anterior NUMERIC(14,4) NOT NULL,
+  existencia_nueva NUMERIC(14,4) NOT NULL,
+  costo_unitario NUMERIC(14,6) CHECK (costo_unitario >= 0),
+  venta_id UUID,
+  partida_id UUID,
+  ajuste_id UUID,
+  clave TEXT CHECK (char_length(clave) <= 120),
+  motivo TEXT CHECK (char_length(motivo) <= 200),
+  usuario_id BIGINT,
+  admin_global_id BIGINT REFERENCES admins_globales(id),
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (num_nonnulls(producto_id, insumo_id) = 1),
+  CHECK (num_nonnulls(usuario_id, admin_global_id) = 1),
+  CHECK (existencia_nueva = existencia_anterior + cantidad),
+  CHECK (
+    (tipo IN ('inventario_inicial', 'compra', 'ajuste_entrada', 'traspaso_entrada', 'devolucion_venta', 'reingreso_cancelacion') AND cantidad > 0)
+    OR (tipo IN ('venta', 'consumo_servicio', 'merma', 'ajuste_salida', 'traspaso_salida') AND cantidad < 0)
+  ),
+  FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id),
+  FOREIGN KEY (producto_id, empresa_id) REFERENCES productos(id, empresa_id),
+  FOREIGN KEY (insumo_id, empresa_id) REFERENCES insumos(id, empresa_id),
+  FOREIGN KEY (venta_id, empresa_id) REFERENCES ventas(id, empresa_id),
+  FOREIGN KEY (partida_id, empresa_id) REFERENCES venta_partidas(id, empresa_id),
+  FOREIGN KEY (ajuste_id, empresa_id) REFERENCES venta_ajustes(id, empresa_id),
+  FOREIGN KEY (usuario_id, empresa_id) REFERENCES usuarios(id, empresa_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_movimiento_clave ON inventario_movimientos (empresa_id, clave) WHERE clave IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_mov_insumo ON inventario_movimientos (empresa_id, sucursal_id, insumo_id, creado_en DESC) WHERE insumo_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_mov_producto ON inventario_movimientos (empresa_id, sucursal_id, producto_id, creado_en DESC) WHERE producto_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_mov_venta ON inventario_movimientos (empresa_id, venta_id) WHERE venta_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_mov_tipo ON inventario_movimientos (empresa_id, tipo, creado_en DESC);
+
+-- ============ BLOQUE 58: RECETAS CON PRODUCTOS DEL INVENTARIO ============
+-- Inventario unificado: la receta usa productos del catálogo (los de uso interno llevan "se vende" apagado).
+-- insumos y servicio_insumos (bloques 53-54) quedan sin uso; no se borran.
+-- La cantidad va en la unidad base del producto. La merma sale de productos.merma_esperada_pct.
+-- sucursal_id NULL = receta general. Con valor = receta propia de esa sucursal (la reemplaza completa).
+CREATE TABLE IF NOT EXISTS receta_servicio (
+  id BIGSERIAL PRIMARY KEY,
+  empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+  servicio_id BIGINT NOT NULL,
+  tipo_articulo_id BIGINT NOT NULL,
+  sucursal_id BIGINT,
+  producto_id BIGINT NOT NULL,
+  cantidad NUMERIC(14,6) NOT NULL CHECK (cantidad > 0),
+  actualizado_por BIGINT,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (id, empresa_id),
+  FOREIGN KEY (servicio_id, empresa_id) REFERENCES servicios(id, empresa_id),
+  FOREIGN KEY (tipo_articulo_id, empresa_id) REFERENCES tipos_articulo(id, empresa_id),
+  FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id),
+  FOREIGN KEY (producto_id, empresa_id) REFERENCES productos(id, empresa_id),
+  FOREIGN KEY (actualizado_por, empresa_id) REFERENCES usuarios(id, empresa_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_servicio_general
+  ON receta_servicio (empresa_id, servicio_id, tipo_articulo_id, producto_id) WHERE sucursal_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_servicio_sucursal
+  ON receta_servicio (empresa_id, sucursal_id, servicio_id, tipo_articulo_id, producto_id) WHERE sucursal_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_receta_servicio ON receta_servicio (empresa_id, servicio_id, tipo_articulo_id);
+CREATE INDEX IF NOT EXISTS idx_receta_servicio_producto ON receta_servicio (empresa_id, producto_id);
+
+CREATE TABLE IF NOT EXISTS receta_extra (
+  id BIGSERIAL PRIMARY KEY,
+  empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+  extra_id BIGINT NOT NULL,
+  sucursal_id BIGINT,
+  producto_id BIGINT NOT NULL,
+  cantidad NUMERIC(14,6) NOT NULL CHECK (cantidad > 0),
+  actualizado_por BIGINT,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (id, empresa_id),
+  FOREIGN KEY (extra_id, empresa_id) REFERENCES extras(id, empresa_id),
+  FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id),
+  FOREIGN KEY (producto_id, empresa_id) REFERENCES productos(id, empresa_id),
+  FOREIGN KEY (actualizado_por, empresa_id) REFERENCES usuarios(id, empresa_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_extra_general
+  ON receta_extra (empresa_id, extra_id, producto_id) WHERE sucursal_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_extra_sucursal
+  ON receta_extra (empresa_id, sucursal_id, extra_id, producto_id) WHERE sucursal_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_receta_extra ON receta_extra (empresa_id, extra_id);
+CREATE INDEX IF NOT EXISTS idx_receta_extra_producto ON receta_extra (empresa_id, producto_id);
+
+-- ============ BLOQUE 59: INSUMOS CON PRESENTACION DE COMPRA Y RECETAS UNIFICADAS ============
+-- Reemplaza la idea del bloque 58. servicio_insumos, receta_servicio y receta_extra quedan sin uso (no se borran).
+-- insumos.unidad = unidad en que se cuenta, se receta y se descuenta. costo_ultimo/costo_promedio = costo por esa unidad.
+-- oz_liq = onza líquida (29.5735 ml). oz_peso = onza de peso (28.3495 g). La conversión vive en shared/calculos.
+
+-- 1. Unidades permitidas (se agregan las dos onzas; se conservan las anteriores por compatibilidad)
+ALTER TABLE insumos DROP CONSTRAINT IF EXISTS insumos_unidad_check;
+ALTER TABLE insumos ADD CONSTRAINT insumos_unidad_check
+  CHECK (unidad IN ('ml', 'l', 'oz_liq', 'g', 'kg', 'oz_peso', 'pz', 'par', 'cm', 'm'));
+
+-- 2. Cómo se compra: "Garrafa" de 4 l a $500
+ALTER TABLE insumos ADD COLUMN IF NOT EXISTS presentacion_nombre TEXT
+  CHECK (presentacion_nombre IS NULL OR char_length(presentacion_nombre) BETWEEN 1 AND 60);
+ALTER TABLE insumos ADD COLUMN IF NOT EXISTS presentacion_unidad TEXT
+  CHECK (presentacion_unidad IS NULL OR presentacion_unidad IN ('ml', 'l', 'oz_liq', 'g', 'kg', 'oz_peso', 'pz', 'par', 'cm', 'm'));
+ALTER TABLE insumos ADD COLUMN IF NOT EXISTS presentacion_cantidad NUMERIC(14,4)
+  CHECK (presentacion_cantidad IS NULL OR presentacion_cantidad > 0);
+ALTER TABLE insumos ADD COLUMN IF NOT EXISTS presentacion_precio NUMERIC(14,4)
+  CHECK (presentacion_precio IS NULL OR presentacion_precio >= 0);
+
+-- Unidad y cantidad de la presentación van juntas (las dos o ninguna)
+ALTER TABLE insumos DROP CONSTRAINT IF EXISTS insumos_presentacion_completa;
+ALTER TABLE insumos ADD CONSTRAINT insumos_presentacion_completa
+  CHECK (num_nulls(presentacion_unidad, presentacion_cantidad) IN (0, 2));
+
+-- La presentación debe ser de la misma familia que la unidad base (volumen, peso, longitud o piezas)
+ALTER TABLE insumos DROP CONSTRAINT IF EXISTS insumos_presentacion_familia;
+ALTER TABLE insumos ADD CONSTRAINT insumos_presentacion_familia CHECK (
+  presentacion_unidad IS NULL OR CASE
+    WHEN unidad IN ('ml', 'l', 'oz_liq')  THEN presentacion_unidad IN ('ml', 'l', 'oz_liq')
+    WHEN unidad IN ('g', 'kg', 'oz_peso') THEN presentacion_unidad IN ('g', 'kg', 'oz_peso')
+    WHEN unidad IN ('cm', 'm')            THEN presentacion_unidad IN ('cm', 'm')
+    ELSE presentacion_unidad = unidad
+  END
+);
+
+-- 3. Receta única basada en INSUMOS para productos, servicios (por tipo de artículo) y extras.
+-- sucursal_id NULL = receta general de la empresa. Con valor = receta propia de esa sucursal (reemplaza completa a la general).
+CREATE TABLE IF NOT EXISTS recetas_insumos (
+  id BIGSERIAL PRIMARY KEY,
+  empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+  origen_tipo TEXT NOT NULL CHECK (origen_tipo IN ('producto', 'servicio', 'extra')),
+  producto_id BIGINT,
+  servicio_id BIGINT,
+  tipo_articulo_id BIGINT,
+  extra_id BIGINT,
+  sucursal_id BIGINT,
+  insumo_id BIGINT NOT NULL,
+  cantidad NUMERIC(14,4) NOT NULL CHECK (cantidad > 0),
+  merma_pct NUMERIC(5,2) NOT NULL DEFAULT 0 CHECK (merma_pct >= 0 AND merma_pct <= 100),
+  actualizado_por BIGINT,
+  creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (id, empresa_id),
+  FOREIGN KEY (producto_id, empresa_id) REFERENCES productos(id, empresa_id),
+  FOREIGN KEY (servicio_id, empresa_id) REFERENCES servicios(id, empresa_id),
+  FOREIGN KEY (tipo_articulo_id, empresa_id) REFERENCES tipos_articulo(id, empresa_id),
+  FOREIGN KEY (extra_id, empresa_id) REFERENCES extras(id, empresa_id),
+  FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id),
+  FOREIGN KEY (insumo_id, empresa_id) REFERENCES insumos(id, empresa_id),
+  FOREIGN KEY (actualizado_por, empresa_id) REFERENCES usuarios(id, empresa_id),
+  CHECK (
+    (origen_tipo = 'producto' AND producto_id IS NOT NULL AND servicio_id IS NULL AND tipo_articulo_id IS NULL AND extra_id IS NULL) OR
+    (origen_tipo = 'servicio' AND servicio_id IS NOT NULL AND tipo_articulo_id IS NOT NULL AND producto_id IS NULL AND extra_id IS NULL) OR
+    (origen_tipo = 'extra'    AND extra_id IS NOT NULL AND producto_id IS NULL AND servicio_id IS NULL AND tipo_articulo_id IS NULL)
+  )
+);
+
+-- El mismo insumo no se repite dentro de una receta (COALESCE: la general cuenta como sucursal 0)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_insumo_producto
+  ON recetas_insumos (empresa_id, COALESCE(sucursal_id, 0), producto_id, insumo_id) WHERE origen_tipo = 'producto';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_insumo_servicio
+  ON recetas_insumos (empresa_id, COALESCE(sucursal_id, 0), servicio_id, tipo_articulo_id, insumo_id) WHERE origen_tipo = 'servicio';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_insumo_extra
+  ON recetas_insumos (empresa_id, COALESCE(sucursal_id, 0), extra_id, insumo_id) WHERE origen_tipo = 'extra';
+
+CREATE INDEX IF NOT EXISTS idx_recetas_insumos_prod  ON recetas_insumos (empresa_id, producto_id, sucursal_id) WHERE origen_tipo = 'producto';
+CREATE INDEX IF NOT EXISTS idx_recetas_insumos_serv  ON recetas_insumos (empresa_id, servicio_id, tipo_articulo_id, sucursal_id) WHERE origen_tipo = 'servicio';
+CREATE INDEX IF NOT EXISTS idx_recetas_insumos_extra ON recetas_insumos (empresa_id, extra_id, sucursal_id) WHERE origen_tipo = 'extra';
+CREATE INDEX IF NOT EXISTS idx_recetas_insumos_insumo ON recetas_insumos (empresa_id, insumo_id);
+
+-- =====================================================
+-- BLOQUE 60: máximo de insumos por sucursal y recetas de extras por tipo de artículo
+-- =====================================================
+
+-- 60.1 Stock máximo (solo insumos; el mínimo de productos vive en producto_sucursal)
+ALTER TABLE inventario_existencias ADD COLUMN IF NOT EXISTS stock_maximo numeric NULL;
+
+ALTER TABLE inventario_existencias DROP CONSTRAINT IF EXISTS inventario_existencias_stock_maximo_check;
+ALTER TABLE inventario_existencias ADD CONSTRAINT inventario_existencias_stock_maximo_check
+  CHECK (stock_maximo IS NULL OR (stock_maximo >= 0 AND stock_maximo >= stock_minimo));
+
+ALTER TABLE inventario_existencias DROP CONSTRAINT IF EXISTS inventario_existencias_maximo_solo_insumo;
+ALTER TABLE inventario_existencias ADD CONSTRAINT inventario_existencias_maximo_solo_insumo
+  CHECK (producto_id IS NULL OR stock_maximo IS NULL);
+
+-- 60.2 Los extras pueden tener receta general (tipo NULL) o una por tipo de artículo
+ALTER TABLE recetas_insumos DROP CONSTRAINT IF EXISTS recetas_insumos_check;
+ALTER TABLE recetas_insumos DROP CONSTRAINT IF EXISTS recetas_insumos_origen_check;
+ALTER TABLE recetas_insumos ADD CONSTRAINT recetas_insumos_origen_check CHECK (
+  (origen_tipo = 'producto' AND producto_id IS NOT NULL AND servicio_id IS NULL AND tipo_articulo_id IS NULL AND extra_id IS NULL)
+  OR (origen_tipo = 'servicio' AND servicio_id IS NOT NULL AND tipo_articulo_id IS NOT NULL AND producto_id IS NULL AND extra_id IS NULL)
+  OR (origen_tipo = 'extra' AND extra_id IS NOT NULL AND producto_id IS NULL AND servicio_id IS NULL)
+);
+
+-- 60.3 Índices de extras con tipo de artículo (primero el nuevo, luego se retira el viejo)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_receta_insumo_extra_tipo
+  ON recetas_insumos (empresa_id, COALESCE(sucursal_id, 0), extra_id, COALESCE(tipo_articulo_id, 0), insumo_id)
+  WHERE origen_tipo = 'extra';
+DROP INDEX IF EXISTS uq_receta_insumo_extra;
+
+CREATE INDEX IF NOT EXISTS idx_recetas_insumos_extra_tipo
+  ON recetas_insumos (empresa_id, extra_id, tipo_articulo_id, sucursal_id)
+  WHERE origen_tipo = 'extra';
+DROP INDEX IF EXISTS idx_recetas_insumos_extra;
+
+-- ============ BLOQUE 61: NOTIFICACIONES POR WHATSAPP ============
+CREATE TABLE IF NOT EXISTS whatsapp_lineas (
+id BIGSERIAL PRIMARY KEY,
+empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+sucursal_id BIGINT,
+alias TEXT NOT NULL CHECK (char_length(alias) BETWEEN 2 AND 60),
+proveedor TEXT NOT NULL DEFAULT 'baileys' CHECK (proveedor IN ('baileys', 'meta', 'dialog360')),
+estado TEXT NOT NULL DEFAULT 'desconectado' CHECK (estado IN ('desconectado', 'conectando', 'qr_listo', 'conectado')),
+numero TEXT,
+ultimo_qr TEXT,
+qr_generado_en TIMESTAMPTZ,
+conectado_en TIMESTAMPTZ,
+ultimo_error TEXT,
+activo BOOLEAN NOT NULL DEFAULT TRUE,
+creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+UNIQUE (id, empresa_id),
+FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id)
+);
+CREATE INDEX IF NOT EXISTS idx_whatsapp_lineas_empresa ON whatsapp_lineas (empresa_id, activo);
+
+CREATE TABLE IF NOT EXISTS baileys_sesiones (
+empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+linea_id BIGINT NOT NULL,
+clave TEXT NOT NULL,
+valor JSONB NOT NULL,
+actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+PRIMARY KEY (linea_id, clave),
+FOREIGN KEY (linea_id, empresa_id) REFERENCES whatsapp_lineas(id, empresa_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS notificacion_eventos_config (
+id BIGSERIAL PRIMARY KEY,
+empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+sucursal_id BIGINT,
+evento TEXT NOT NULL CHECK (char_length(evento) BETWEEN 2 AND 80),
+activo BOOLEAN NOT NULL DEFAULT TRUE,
+plantilla TEXT NOT NULL CHECK (char_length(plantilla) <= 2000),
+minutos_agrupacion INTEGER NOT NULL DEFAULT 15 CHECK (minutos_agrupacion BETWEEN 1 AND 120),
+actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+FOREIGN KEY (sucursal_id, empresa_id) REFERENCES sucursales(id, empresa_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_notif_eventos_config
+ON notificacion_eventos_config (empresa_id, evento, COALESCE(sucursal_id, 0));
+
+CREATE TABLE IF NOT EXISTS whatsapp_cola (
+id BIGSERIAL PRIMARY KEY,
+empresa_id BIGINT NOT NULL REFERENCES empresas(id),
+sucursal_id BIGINT,
+cliente_id UUID,
+venta_id UUID,
+linea_id BIGINT,
+evento TEXT NOT NULL,
+telefono TEXT NOT NULL,
+mensaje TEXT NOT NULL,
+pin_cifrado TEXT,
+metadata JSONB NOT NULL DEFAULT '{}',
+estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'agrupando', 'enviando', 'enviado', 'fallido')),
+intentos INTEGER NOT NULL DEFAULT 0,
+max_intentos INTEGER NOT NULL DEFAULT 5,
+error_motivo TEXT,
+enviar_despues_de TIMESTAMPTZ NOT NULL DEFAULT now(),
+proximo_intento TIMESTAMPTZ NOT NULL DEFAULT now(),
+enviado_en TIMESTAMPTZ,
+creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_whatsapp_cola_pendientes ON whatsapp_cola (estado, enviar_despues_de, proximo_intento);
+CREATE INDEX IF NOT EXISTS idx_whatsapp_cola_empresa ON whatsapp_cola (empresa_id, creado_en DESC);
+
+-- ============ BLOQUE 62: HASTA 4 LINEAS DE WHATSAPP POR SUCURSAL Y POR EMPRESA ============
+-- El tope de 4 lo valida el servicio (notificaciones.service.js); ya no hay índice de una sola línea.
+DROP INDEX IF EXISTS uq_whatsapp_linea_sucursal;
+DROP INDEX IF EXISTS uq_whatsapp_linea_empresa;
+CREATE INDEX IF NOT EXISTS idx_whatsapp_lineas_sucursal ON whatsapp_lineas (empresa_id, sucursal_id) WHERE activo;

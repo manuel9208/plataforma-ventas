@@ -20,7 +20,7 @@ import * as movRepo from '../repositories/movimientoVentas.repository.js';
 import { respuestaMovimiento } from '../serializers/movimientoVentas.serializer.js';
 
 // Cada quien ve solo sus sucursales (administrador y gerente las que tienen asignadas; el AdminGlobal, todas)
-function resolverSucursales(actor, pedidas) {
+export function resolverSucursales(actor, pedidas) {
   if (!pedidas?.length) return actor.sucursales;
   const permitidas = new Set(actor.sucursales);
   if (pedidas.some((id) => !permitidas.has(id))) throw new ErrorHttp(403, 'No tienes acceso a una de esas sucursales');

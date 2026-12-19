@@ -43,10 +43,32 @@ const presentacion = z
 
 const sucursal = z.object({ sucursalId: idNumero, stockMinimo: cantidad.default(0) }).strict();
 
+// Costo como viene en la factura: $120 por "Botella".
+// El servidor lo divide entre el factor de esa presentación y guarda el costo por unidad base.
+const costoPresentacion = z
+  .object({
+    monto: dinero,
+    presentacion: z.string().trim().min(1, 'Elige la presentación').max(60),
+  })
+  .strict();
+
+// No se aceptan las dos formas de capturar el costo a la vez,
+// y la presentación elegida debe venir en la lista (cuando se manda la lista)
+function revisarCosto(b, ctx) {
+  if (!b.costoPresentacion) return;
+  if (b.costo !== undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['costo'], message: 'Captura el costo por presentación o por unidad, no ambos' });
+  }
+  if (b.presentaciones && !b.presentaciones.some((p) => p.nombre === b.costoPresentacion.presentacion)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['costoPresentacion', 'presentacion'], message: 'Esa presentación no está en el producto' });
+  }
+}
+
 const comunes = {
   descripcion: texto(500).nullable().optional(),
   marca: texto(60).nullable().optional(),
   costo: costo.nullable().optional(),
+  costoPresentacion: costoPresentacion.optional(),
   mermaEsperadaPct: porcentaje.optional(),
   controlaInventario: z.boolean().optional(),
   llevaCaducidad: z.boolean().optional(),
@@ -76,7 +98,8 @@ export const crearBody = z
     presentaciones: z.array(presentacion).min(1).max(20),
     sucursales: z.array(sucursal).min(1, 'Elige al menos una sucursal').max(50),
   })
-  .strict();
+  .strict()
+  .superRefine(revisarCosto);
 
 // Todo es opcional: la baja y la reactivación mandan solo { activo, motivoBaja }.
 // Presentaciones y sucursales se mandan juntas.
@@ -92,4 +115,5 @@ export const actualizarBody = z
     activo: z.boolean().optional(),
     motivoBaja: texto(200).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(revisarCosto);

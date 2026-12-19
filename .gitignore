@@ -10,6 +10,9 @@ node_modules/
 dist/
 build/
 
+# Se genera con scripts/prepararCliente.js (se arma desde front/clientes)
+front/public/
+
 # Registros
 *.log
 npm-debug.log*

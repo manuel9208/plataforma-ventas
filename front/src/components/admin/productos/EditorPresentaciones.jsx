@@ -6,7 +6,7 @@ import { presentacionNueva, nombrePresentacion } from './productoForm.js';
 import { plural } from '../../../utils/formato.js';
 
 // Otras presentaciones (caja, cartón, paquete…). La principal se captura arriba en el formulario.
-export default function EditorPresentaciones({ valor, onCambiar, unidades, unidadBase }) {
+export default function EditorPresentaciones({ valor, onCambiar, unidades, unidadBase, conPrecio = true }) {
   const nombreUnidad = (c) => unidades.find((u) => u.clave === c)?.nombre ?? c;
   const extras = valor.filter((p) => !p.esBase);
 
@@ -56,6 +56,7 @@ export default function EditorPresentaciones({ valor, onCambiar, unidades, unida
             onCambiar={(cambios) => actualizar(p._k, cambios)}
             unidad={nombreUnidad(p.unidad).toLowerCase()}
             etiquetaPrecio={`Precio de ${p.nombre || 'esta presentación'} *`}
+            conPrecio={conPrecio}
           />
         </div>
       ))}

@@ -11,6 +11,7 @@ import AvisoRetiro from './AvisoRetiro.jsx';
 import { useMovimientos } from './useMovimientos.js';
 import { useConfigNota } from './useConfigNota.js';
 import ModalImpresoraEquipo from './ModalImpresoraEquipo.jsx';
+import LineasWhatsappCaja from './LineasWhatsappCaja.jsx';
 
 const TIPOS = {
   servicios: { id: 'servicios', nombre: 'Servicios' },
@@ -29,6 +30,7 @@ export default function CajaAbierta({ estado, onCerrar }) {
   const [modo, setModo] = useState('vender');
   const [tipoElegido, setTipoElegido] = useState(null);
   const [impresora, setImpresora] = useState(false);
+  const [whatsapp, setWhatsapp] = useState(false);
 
   // Qué se vende y qué ve primero la caja (viene del servidor; mientras carga, lo de siempre según el giro)
   const vendeServicios = config ? config.vendeServicios : esLimpieza;
@@ -69,13 +71,22 @@ export default function CajaAbierta({ estado, onCerrar }) {
             <Segmentos compacto opciones={tipos} valor={tipoVenta} onCambio={setTipoElegido} />
           </>
         )}
-        <button
-          type="button"
-          onClick={() => setImpresora(true)}
-          className="ml-auto min-h-9 px-3 rounded-xl border border-[var(--c-borde)] bg-white text-sm font-medium text-neutral-600 hover:border-[var(--c-acento)]"
-        >
-          Impresora
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWhatsapp(true)}
+            className="min-h-9 px-3 rounded-xl border border-[var(--c-borde)] bg-white text-sm font-medium text-neutral-600 hover:border-[var(--c-acento)]"
+          >
+            WhatsApp
+          </button>
+          <button
+            type="button"
+            onClick={() => setImpresora(true)}
+            className="min-h-9 px-3 rounded-xl border border-[var(--c-borde)] bg-white text-sm font-medium text-neutral-600 hover:border-[var(--c-acento)]"
+          >
+            Impresora
+          </button>
+        </div>
       </div>
 
       {errorConfig && (
@@ -92,6 +103,7 @@ export default function CajaAbierta({ estado, onCerrar }) {
       {modo === 'ventas' && <VentasCaja onOperando={setOperando} />}
       {modo === 'gastos' && <GastosCaja mov={mov} />}
       {impresora && <ModalImpresoraEquipo onCerrar={() => setImpresora(false)} />}
+      {whatsapp && <LineasWhatsappCaja onCerrar={() => setWhatsapp(false)} />}
     </>
   );
 }

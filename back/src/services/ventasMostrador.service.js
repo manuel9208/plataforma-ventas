@@ -11,6 +11,7 @@ import * as turnosRepo from '../repositories/turnos.repository.js';
 import { autorizar } from './autorizacion.service.js';
 import { liberarCuponSiCancelada } from './cuponesCaja.service.js';
 import { devolverCanjePorDevolucion, revertirSeguro } from './puntos.service.js';
+import { reingresar } from './inventario.service.js';
 import { ventaLista, ventaDetalle, comprobanteDevolucion } from '../serializers/ventasMostrador.serializer.js';
 
 const PERMISO_AUTORIZAR = 'notas.cancelar';
@@ -187,6 +188,11 @@ export async function devolver(actor, ventaId, datos, ip) {
         throw new ErrorHttp(409, 'La venta cambió mientras se devolvía. Vuelve a intentarlo.');
       }
     }
+    // Lo devuelto regresa al inventario de la sucursal donde se vendió
+    await reingresar(db, {
+      empresaId: e, ventaId, ajusteId: datos.id, tipo: 'devolucion_venta',
+      lineas: plan.lineas.map((l) => ({ partidaId: l.partidaId, cantidad: l.cantidad })), actor,
+    });
     if (plan.devuelto > 0) {
       await ajustesRepo.insertarReembolso(db, e, {
         ajusteId: datos.id,

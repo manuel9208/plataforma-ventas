@@ -8,6 +8,8 @@ export const detalleVenta = (id) => apiFetch(`/reportes/ventas/${id}`);
 export const analisis = (query) => apiFetch('/reportes/ventas/analisis', { query });
 export const movimiento = (query) => apiFetch('/reportes/ventas/movimiento', { query });
 export const cobrosAnteriores = (query) => apiFetch('/reportes/ventas/cobros-anteriores', { query });
+export const entregasResumen = (query) => apiFetch('/reportes/entregas', { query });
+export const entregasLista = (query) => apiFetch('/reportes/entregas/lista', { query });
 
 const EXTENSION = { pdf: 'pdf', excel: 'xlsx' };
 

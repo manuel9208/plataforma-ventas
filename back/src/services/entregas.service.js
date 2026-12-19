@@ -13,6 +13,7 @@ import * as intentosRepo from '../repositories/intentos.repository.js';
 import { cargarDetalle } from './notas.service.js';
 import { autorizar, limitarIntentos } from './autorizacion.service.js';
 import { otorgarPorEntregaSeguro } from './puntos.service.js';
+import { avisarDeNota } from './notificaciones.service.js';
 import { ticketEntrega } from '../serializers/entregas.serializer.js';
 
 const MAX_FALLOS = 5;
@@ -147,6 +148,7 @@ export async function entregar(actor, ventaId, datos, ip) {
       cajaId: t.caja_id,
       usuarioId: actor.id,
       metodo,
+      pinUsado,
       autorizadoPor: autorizo?.id ?? null,
       recoge: datos.recoge ?? null,
       motivo: datos.autorizacion?.motivo ?? null,
@@ -191,6 +193,12 @@ export async function entregar(actor, ventaId, datos, ip) {
       },
       ip,
     });
+
+    // Aviso de WhatsApp solo cuando la nota queda entregada completa. Nunca detiene la entrega.
+    const notaCompleta = filas.every(
+      (f) => datos.partidaIds.includes(f.partida_id) || f.estado_trabajo === 'entregado' || f.estado_trabajo === 'cancelado'
+    );
+    if (notaCompleta) await avisarDeNota(db, { empresaId: e, ventaId, evento: 'nota_entregada' });
 
     return { ...(await armarTicket(db, { ...actor, sucursales: [t.sucursal_id] }, ventaId, datos.id, false)), puntos };
   });

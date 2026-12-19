@@ -3,6 +3,8 @@
   "private": true,
   "workspaces": ["back", "front", "shared"],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "dev:cleanpapos": "npm run dev:cleanpapos --workspace=front",
+    "dev:super71": "npm run dev:super71 --workspace=front"
   }
 }

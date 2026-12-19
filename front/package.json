@@ -4,7 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/prepararCliente.js",
     "dev": "vite",
+    "dev:cleanpapos": "node scripts/prepararCliente.js cleanpapos && vite",
+    "dev:super71": "node scripts/prepararCliente.js super71 && vite",
+    "prebuild": "node scripts/prepararCliente.js",
     "build": "vite build",
     "preview": "vite preview"
   },

@@ -30,3 +30,6 @@ export * from './estadisticasVentas.js';
 export * from './analisisVentas.js';
 export * from './canjePuntos.js';
 export * from './cupones.js';
+export * from './costeo.js';
+export * from './inventario.js';
+export * from './unidadesInsumo.js';

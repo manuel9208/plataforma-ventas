@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { COLUMNAS_REPORTE, ESTADOS_REPORTE, GIROS_REPORTE, ORDENES_REPORTE, PESTANAS_MOVIMIENTO, TIPOS_PERIODO, validarRango } from '@plataforma/calculos';
 import { fecha } from './comunes.validator.js';
+import { TIPOS_ENTREGA } from '../utils/tiposEntrega.js';
 
 const filtros = z.object({
   desde: fecha,
@@ -85,4 +86,19 @@ export const cobrosAnterioresQuery = filtros
 export const movimientoQuery = filtros
   .omit({ orden: true, direccion: true, estado: true })
   .extend({ pestana: z.enum(PESTANAS_MOVIMIENTO.map((p) => p.id)).default('todas') })
+  .refine(rangoOk, rangoError);
+
+// Entregas de notas: mismas fechas, sucursales y empleado (quién entregó)
+const filtrosEntregas = filtros.pick({ desde: true, hasta: true, sucursales: true, empleadoId: true });
+
+export const entregasResumenQuery = filtrosEntregas.refine(rangoOk, rangoError);
+
+// La lista lleva páginas, el tipo de entrega y, opcionalmente, el encargado que autorizó
+export const entregasListaQuery = filtrosEntregas
+  .extend({
+    tipo: z.enum(['todas', ...TIPOS_ENTREGA]).default('todas'),
+    autorizadoPor: z.coerce.number().int().positive().optional(),
+    limite: z.coerce.number().int().min(1).max(100).default(25),
+    pagina: z.coerce.number().int().min(1).default(1),
+  })
   .refine(rangoOk, rangoError);
