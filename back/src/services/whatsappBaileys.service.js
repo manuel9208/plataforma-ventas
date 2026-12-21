@@ -4,7 +4,7 @@ import qrcode from 'qrcode';
 import { pool } from '../config/db.js';
 import * as repo from '../repositories/notificaciones.repository.js';
 
-const logger = pino({ level: 'silent' });
+const logger = pino({ level: 'warn' });
 const socketsActivos = new Map();
 
 // Los Buffer se guardan con BufferJSON; si no, la sesión no se puede leer tras reiniciar
@@ -53,7 +53,7 @@ export async function iniciarConexionBaileys(empresaId, lineaId) {
 
   const sock = makeWASocket({ version, logger, printQRInTerminal: false, auth: state, browser: ['Plataforma', 'Chrome', '1.0.0'] });
   socketsActivos.set(clave, sock);
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', () => saveCreds().catch((e) => console.error(`[Baileys ${clave}] saveCreds falló:`, e.stack || e)));
 
   sock.ev.on('connection.update', async (u) => {
     const { connection, lastDisconnect, qr } = u;
@@ -72,6 +72,7 @@ export async function iniciarConexionBaileys(empresaId, lineaId) {
         socketsActivos.delete(clave);
         const codigo = lastDisconnect?.error?.output?.statusCode;
         const cerroSesion = codigo === DisconnectReason.loggedOut;
+        console.warn(`[Baileys ${clave}] cerrada. código=${codigo} motivo=${lastDisconnect?.error?.message}`);
         await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
           estado: 'desconectado', ultimo_error: lastDisconnect?.error?.message || 'Conexión cerrada',
         });
@@ -79,7 +80,10 @@ export async function iniciarConexionBaileys(empresaId, lineaId) {
           // El usuario cerró la sesión desde su teléfono: se borran las credenciales para pedir un QR nuevo
           await pool.query(`DELETE FROM baileys_sesiones WHERE empresa_id = $1 AND linea_id = $2`, [empresaId, lineaId]);
         } else {
-          setTimeout(() => iniciarConexionBaileys(empresaId, lineaId).catch(() => {}), 5000);
+          setTimeout(
+            () => iniciarConexionBaileys(empresaId, lineaId).catch((e) => console.error(`[Baileys ${clave}] reconexión falló:`, e.stack || e)),
+            5000
+          );
         }
       }
     } catch (e) {

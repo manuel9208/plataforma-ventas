@@ -8,6 +8,14 @@ import { asignarRequestId, noEncontrado, manejarErrores } from './src/middleware
 import { reconectarLineas } from './src/services/whatsappBaileys.service.js';
 import { procesarColaEnvios } from './src/services/notificaciones.service.js';
 
+// Diagnóstico: registra errores que antes tumbaban el proceso sin dejar rastro
+process.on('unhandledRejection', (motivo) => {
+  console.error('[unhandledRejection]', motivo instanceof Error ? motivo.stack : motivo);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err.stack || err);
+});
+
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
