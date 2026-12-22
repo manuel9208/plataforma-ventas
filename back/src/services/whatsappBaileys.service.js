@@ -1,14 +1,35 @@
-import makeWASocket, { DisconnectReason, Browsers, BufferJSON, initAuthCreds, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
 import * as baileys from '@whiskeysockets/baileys';
-
-const proto = baileys.proto ?? baileys.default?.proto;
 import pino from 'pino';
 import qrcode from 'qrcode';
 import { pool } from '../config/db.js';
 import * as repo from '../repositories/notificaciones.repository.js';
 
+// Baileys 6.x es CommonJS: desde ESM, "import makeWASocket from" entrega el objeto del módulo y no la función
+// (causa de "makeWASocket is not a function"). Se toma cada pieza donde venga.
+const tomar = (nombre) => baileys[nombre] ?? baileys.default?.[nombre];
+const makeWASocket = [baileys.makeWASocket, baileys.default?.makeWASocket, baileys.default?.default, baileys.default].find(
+  (f) => typeof f === 'function'
+);
+const DisconnectReason = tomar('DisconnectReason') ?? {};
+const Browsers = tomar('Browsers');
+const BufferJSON = tomar('BufferJSON');
+const initAuthCreds = tomar('initAuthCreds');
+const fetchLatestBaileysVersion = tomar('fetchLatestBaileysVersion');
+const proto = tomar('proto');
+
+const COD = {
+  cerroSesion: DisconnectReason.loggedOut ?? 401,
+  reiniciar: DisconnectReason.restartRequired ?? 515,
+  reemplazada: DisconnectReason.connectionReplaced ?? 440,
+};
+const ESPERA_MAX_MS = 5 * 60 * 1000;
+
 const logger = pino({ level: 'warn' });
-const socketsActivos = new Map();
+const socketsActivos = new Map(); // clave -> socket
+const arrancando = new Map(); // clave -> promesa del socket en creación (evita dos conexiones de la misma línea)
+const abiertas = new Set(); // claves con conexión abierta, listas para enviar
+const detenidas = new Set(); // líneas desconectadas o eliminadas por el usuario: no se reconectan solas
+const reintentos = new Map(); // clave -> reintentos seguidos tras un corte
 
 // Los Buffer se guardan con BufferJSON; si no, la sesión no se puede leer tras reiniciar
 const serializar = (v) => JSON.parse(JSON.stringify(v, BufferJSON.replacer));
@@ -47,71 +68,156 @@ async function usePostgresAuthState(empresaId, lineaId) {
   };
 }
 
-export async function iniciarConexionBaileys(empresaId, lineaId) {
+const borrarSesion = (empresaId, lineaId) =>
+  pool.query(`DELETE FROM baileys_sesiones WHERE empresa_id = $1 AND linea_id = $2`, [empresaId, lineaId]);
+
+// Reconexión con revisión previa: no revive líneas eliminadas ni desconectadas por el usuario
+function programarReconexion(empresaId, lineaId, ms) {
   const clave = `${empresaId}:${lineaId}`;
-  if (socketsActivos.has(clave)) return socketsActivos.get(clave);
+  const t = setTimeout(async () => {
+    if (detenidas.has(clave) || socketsActivos.has(clave) || arrancando.has(clave)) return;
+    const linea = await repo.obtenerLinea(pool, empresaId, lineaId).catch(() => null);
+    if (!linea?.activo) return;
+    iniciarConexionBaileys(empresaId, lineaId).catch((e) => console.error(`[Baileys ${clave}] reconexión falló:`, e.stack || e));
+  }, ms);
+  t.unref?.();
+}
 
-  const { state, saveCreds } = await usePostgresAuthState(empresaId, lineaId);
-  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+async function crearSocket(empresaId, lineaId, clave) {
+  try {
+    if (typeof makeWASocket !== 'function') throw new Error('No se pudo cargar Baileys (makeWASocket)');
+    await repo.actualizarEstadoLinea(pool, empresaId, lineaId, { estado: 'conectando', ultimo_error: null });
 
-  const sock = makeWASocket({ version, logger, printQRInTerminal: false, auth: state, browser: Browsers.ubuntu('Chrome') });
-  socketsActivos.set(clave, sock);
-  sock.ev.on('creds.update', () => saveCreds().catch((e) => console.error(`[Baileys ${clave}] saveCreds falló:`, e.stack || e)));
+    const { state, saveCreds } = await usePostgresAuthState(empresaId, lineaId);
+    const { version } = await (fetchLatestBaileysVersion?.() ?? Promise.reject()).catch(() => ({ version: undefined }));
+    const browser = Browsers?.ubuntu?.('Chrome') ?? ['Ubuntu', 'Chrome', '22.04.4'];
 
-  sock.ev.on('connection.update', async (u) => {
-    const { connection, lastDisconnect, qr } = u;
-    try {
-      if (qr) {
-        await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-          estado: 'qr_listo', ultimo_qr: await qrcode.toDataURL(qr), qr_generado_en: new Date(),
-        });
-      }
-      if (connection === 'open') {
-        const numero = sock.user?.id?.split(':')[0]?.split('@')[0] || null;
-        await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-          estado: 'conectado', numero, ultimo_qr: null, conectado_en: new Date(), ultimo_error: null,
-        });
-      } else if (connection === 'close') {
-        socketsActivos.delete(clave);
-        const codigo = lastDisconnect?.error?.output?.statusCode;
-        const cerroSesion = codigo === DisconnectReason.loggedOut;
-        console.warn(`[Baileys ${clave}] cerrada. código=${codigo} motivo=${lastDisconnect?.error?.message}`);
-        if (codigo === DisconnectReason.restartRequired) {
-          // Tras escanear el QR, WhatsApp pide reiniciar: se reconecta de inmediato con las credenciales ya guardadas
-          iniciarConexionBaileys(empresaId, lineaId).catch((e) => console.error(`[Baileys ${clave}] reinicio falló:`, e.stack || e));
-          return;
+    const sock = makeWASocket({ version, logger, printQRInTerminal: false, auth: state, browser });
+    socketsActivos.set(clave, sock);
+    sock.ev.on('creds.update', () => saveCreds().catch((e) => console.error(`[Baileys ${clave}] saveCreds falló:`, e.stack || e)));
+
+    sock.ev.on('connection.update', async (u) => {
+      const { connection, lastDisconnect, qr } = u;
+      try {
+        if (qr) {
+          await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+            estado: 'qr_listo', ultimo_qr: await qrcode.toDataURL(qr), qr_generado_en: new Date(),
+          });
         }
-        await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-          estado: 'desconectado', ultimo_error: lastDisconnect?.error?.message || 'Conexión cerrada',
-        });
-        if (cerroSesion) {
-          // El usuario cerró la sesión desde su teléfono: se borran las credenciales para pedir un QR nuevo
-          await pool.query(`DELETE FROM baileys_sesiones WHERE empresa_id = $1 AND linea_id = $2`, [empresaId, lineaId]);
-        } else {
-          setTimeout(
-            () => iniciarConexionBaileys(empresaId, lineaId).catch((e) => console.error(`[Baileys ${clave}] reconexión falló:`, e.stack || e)),
-            5000
-          );
+        if (connection === 'open') {
+          abiertas.add(clave);
+          reintentos.delete(clave);
+          const numero = sock.user?.id?.split(':')[0]?.split('@')[0] || null;
+          await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+            estado: 'conectado', numero, ultimo_qr: null, conectado_en: new Date(), ultimo_error: null,
+          });
+        } else if (connection === 'close') {
+          abiertas.delete(clave);
+          if (socketsActivos.get(clave) === sock) socketsActivos.delete(clave);
+          const codigo = lastDisconnect?.error?.output?.statusCode;
+          const motivo = lastDisconnect?.error?.message || 'Conexión cerrada';
+          console.warn(`[Baileys ${clave}] cerrada. código=${codigo} motivo=${motivo}`);
+
+          if (detenidas.has(clave)) return;
+
+          if (codigo === COD.reiniciar) {
+            // Tras escanear el QR, WhatsApp pide reiniciar: se reconecta con las credenciales ya guardadas
+            programarReconexion(empresaId, lineaId, 0);
+            return;
+          }
+          if (codigo === COD.cerroSesion) {
+            // Se cerró la sesión desde el teléfono: se borran credenciales para pedir un QR nuevo
+            await borrarSesion(empresaId, lineaId);
+            await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+              estado: 'desconectado', ultimo_qr: null, ultimo_error: 'Sesión cerrada desde el teléfono',
+            });
+            return;
+          }
+          if (codigo === COD.reemplazada) {
+            await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+              estado: 'desconectado', ultimo_qr: null, ultimo_error: 'La sesión se abrió en otro lugar',
+            });
+            return;
+          }
+          if (!state.creds?.me?.id) {
+            // Nunca se vinculó (el QR venció sin escanearse): se detiene para no generar QR sin que nadie lo vea
+            await borrarSesion(empresaId, lineaId);
+            await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+              estado: 'desconectado', ultimo_qr: null, ultimo_error: 'El QR venció sin escanearse',
+            });
+            return;
+          }
+          // Línea vinculada con corte de red: reintenta con espera creciente (5 s, 10 s, 20 s… hasta 5 min)
+          const n = (reintentos.get(clave) ?? 0) + 1;
+          reintentos.set(clave, n);
+          await repo.actualizarEstadoLinea(pool, empresaId, lineaId, { estado: 'conectando', ultimo_error: motivo });
+          programarReconexion(empresaId, lineaId, Math.min(5000 * 2 ** (n - 1), ESPERA_MAX_MS));
         }
+      } catch (e) {
+        console.error(`[Baileys ${clave}] connection.update:`, e.stack || e);
       }
-    } catch (e) {
-      console.error('Baileys connection.update:', e.message);
-    }
-  });
-  return sock;
+    });
+    return sock;
+  } catch (e) {
+    socketsActivos.delete(clave);
+    await repo
+      .actualizarEstadoLinea(pool, empresaId, lineaId, { estado: 'desconectado', ultimo_qr: null, ultimo_error: String(e.message).slice(0, 250) })
+      .catch(() => {});
+    throw e;
+  }
+}
+
+// Una sola conexión por línea aunque la pidan varias partes al mismo tiempo (alta, cola, arranque)
+export function iniciarConexionBaileys(empresaId, lineaId) {
+  const clave = `${empresaId}:${lineaId}`;
+  if (socketsActivos.has(clave)) return Promise.resolve(socketsActivos.get(clave));
+  if (arrancando.has(clave)) return arrancando.get(clave);
+  detenidas.delete(clave);
+  const p = crearSocket(empresaId, lineaId, clave).finally(() => arrancando.delete(clave));
+  arrancando.set(clave, p);
+  return p;
 }
 
 export async function desconectarBaileys(empresaId, lineaId) {
   const clave = `${empresaId}:${lineaId}`;
-  const sock = socketsActivos.get(clave);
+  detenidas.add(clave);
+  reintentos.delete(clave);
+  const sock = socketsActivos.get(clave) ?? (await arrancando.get(clave)?.catch(() => null));
+  socketsActivos.delete(clave);
+  abiertas.delete(clave);
   if (sock) {
-    try { await sock.logout(); } catch {}
-    socketsActivos.delete(clave);
+    try {
+      await sock.logout();
+    } catch {
+      try { sock.end?.(undefined); } catch {}
+    }
   }
+  await borrarSesion(empresaId, lineaId);
+}
+
+// Espera a que la conexión esté abierta antes de enviar
+function esperarConexion(clave, sock, ms = 20000) {
+  if (abiertas.has(clave)) return Promise.resolve();
+  return new Promise((ok, mal) => {
+    const fin = (err) => {
+      clearTimeout(t);
+      sock.ev.off('connection.update', oir);
+      if (err) mal(err);
+      else ok();
+    };
+    const oir = (u) => {
+      if (u.connection === 'open') fin();
+      else if (u.connection === 'close') fin(new Error('La línea de WhatsApp se desconectó'));
+    };
+    const t = setTimeout(() => fin(new Error('La línea de WhatsApp no está conectada')), ms);
+    sock.ev.on('connection.update', oir);
+  });
 }
 
 export async function enviarMensajeTexto(empresaId, lineaId, telefono, mensaje) {
+  const clave = `${empresaId}:${lineaId}`;
   const sock = await iniciarConexionBaileys(empresaId, lineaId);
+  await esperarConexion(clave, sock);
   const digitos = telefono.replace(/\D/g, '');
   const numero = digitos.length === 10 ? `52${digitos}` : digitos; // clientes con 10 dígitos (México)
   return sock.sendMessage(`${numero}@s.whatsapp.net`, { text: mensaje });

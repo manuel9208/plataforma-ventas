@@ -205,7 +205,7 @@ export async function setBaileysAuthKey(db, empresaId, lineaId, clave, valor) {
   await db.query(
     `INSERT INTO baileys_sesiones (empresa_id, linea_id, clave, valor)
      VALUES ($1, $2, $3, $4::jsonb)
-     ON CONFLICT (empresa_id, linea_id, clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = now()`,
+     ON CONFLICT (linea_id, clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = now()`,
     [empresaId, lineaId, clave, JSON.stringify(valor)]
   );
 }
