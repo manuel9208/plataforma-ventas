@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../../utils/apiFetch.js';
 import MensajeError from '../shared/MensajeError.jsx';
+import {
+  ESTADOS_LINEA, avisoLinea, numeroValido, CampoNumero, SelectorMetodo, VistaVinculacion, FormVincularDeNuevo,
+} from '../shared/VinculacionWhatsapp.jsx';
 
 const MAX_LINEAS = 4;
-const ESTADOS = { desconectado: 'Desconectado', conectando: 'Conectando…', qr_listo: 'Escanea el QR', conectado: 'Conectado' };
-const AVISO_CONEXION = 'Se perdió la conexión con WhatsApp. Avisa a tu gerente para volver a vincularla.';
+const ESTADOS = ESTADOS_LINEA;
 const btn = 'px-4 min-h-10 rounded-xl text-sm font-medium';
 const input = 'w-full min-h-11 px-3 rounded-xl bg-white border border-[var(--c-borde)] outline-none focus:border-[var(--c-acento)]';
 
@@ -12,7 +14,10 @@ export default function LineasWhatsappCaja({ onCerrar }) {
   const [lineas, setLineas] = useState(null);
   const [error, setError] = useState(null);
   const [alias, setAlias] = useState('');
+  const [numero, setNumero] = useState('');
+  const [metodo, setMetodo] = useState('qr');
   const [ocupado, setOcupado] = useState(false);
+  const [revincularId, setRevincularId] = useState(null);
 
   const cargar = useCallback(async () => {
     try {
@@ -38,8 +43,23 @@ export default function LineasWhatsappCaja({ onCerrar }) {
     ev.preventDefault();
     setOcupado(true);
     try {
-      await apiFetch('/notificaciones/caja/lineas', { metodo: 'POST', cuerpo: { alias: alias.trim() } });
+      await apiFetch('/notificaciones/caja/lineas', { metodo: 'POST', cuerpo: { alias: alias.trim(), numero, metodo } });
       setAlias('');
+      setNumero('');
+      await cargar();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const revincular = async (id, cuerpo) => {
+    setOcupado(true);
+    try {
+      await apiFetch(`/notificaciones/caja/lineas/${id}/revincular`, { metodo: 'POST', cuerpo });
+      setRevincularId(null);
+      setError(null);
       await cargar();
     } catch (e) {
       setError(e);
@@ -76,15 +96,25 @@ export default function LineasWhatsappCaja({ onCerrar }) {
               {ESTADOS[l.estado] ?? l.estado}
               {l.numero ? ` · +${l.numero}` : ''}
             </p>
-            {l.ultimo_error && l.estado !== 'conectado' && <p className="text-xs text-red-600 mt-1">{AVISO_CONEXION}</p>}
-            {l.estado === 'qr_listo' && l.ultimo_qr && (
-              <div className="mt-3 flex flex-col items-center">
-                <img src={l.ultimo_qr} alt="Código QR de WhatsApp" className="w-56 h-56" />
-                <p className="text-xs text-neutral-500 mt-2 text-center">WhatsApp → Dispositivos vinculados → Vincular un dispositivo.</p>
-              </div>
+            {avisoLinea(l) && <p className="text-xs text-red-600 mt-1">{avisoLinea(l)}</p>}
+            <VistaVinculacion linea={l} />
+            {l.estado === 'desconectado' && revincularId !== l.id && (
+              <button
+                type="button"
+                disabled={ocupado}
+                onClick={() => setRevincularId(l.id)}
+                className={`${btn} mt-3 bg-[var(--c-primario)] text-white disabled:opacity-50`}
+              >
+                Vincular de nuevo
+              </button>
             )}
-            {l.estado === 'desconectado' && !l.ultimo_error && (
-              <p className="text-xs text-neutral-500 mt-2">Si acabas de agregarla, espera unos segundos a que aparezca el QR.</p>
+            {revincularId === l.id && (
+              <FormVincularDeNuevo
+                linea={l}
+                ocupado={ocupado}
+                onVincular={(cuerpo) => revincular(l.id, cuerpo)}
+                onCancelar={() => setRevincularId(null)}
+              />
             )}
           </div>
         ))}
@@ -92,10 +122,16 @@ export default function LineasWhatsappCaja({ onCerrar }) {
         {lineas && !lleno && (
           <form onSubmit={crear} className="space-y-2">
             <p className="text-sm text-neutral-500">
-              {propias.length ? 'Agrega otra línea y escanea su QR.' : 'Esta sucursal aún no tiene línea. Agrégala y escanea el QR.'}
+              {propias.length ? 'Agrega otra línea y vincúlala con QR o código.' : 'Esta sucursal aún no tiene línea. Agrégala y vincúlala con QR o código.'}
             </p>
             <input className={input} placeholder="Nombre de la línea (ej. Principal)" value={alias} onChange={(e) => setAlias(e.target.value)} />
-            <button type="submit" disabled={ocupado || alias.trim().length < 2} className={`${btn} bg-[var(--c-primario)] text-white disabled:opacity-50`}>
+            <CampoNumero valor={numero} onCambiar={setNumero} />
+            <SelectorMetodo valor={metodo} onCambiar={setMetodo} />
+            <button
+              type="submit"
+              disabled={ocupado || alias.trim().length < 2 || !numeroValido(numero)}
+              className={`${btn} bg-[var(--c-primario)] text-white disabled:opacity-50`}
+            >
               Agregar
             </button>
           </form>

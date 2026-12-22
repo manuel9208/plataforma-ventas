@@ -166,7 +166,9 @@ export const listarSucursales = async (actor) => listarSucursalesPorIds(pool, ac
 const MAX_LINEAS = 4; // por sucursal y por empresa (general)
 
 // Máximo 4 líneas activas por sucursal y 4 generales de la empresa
-async function crearSinDuplicar(actor, sucursalId, alias) {
+const AVISO_NUMERO_REPETIDO = 'Ese número ya está registrado en esta sucursal.';
+
+async function crearSinDuplicar(actor, sucursalId, { alias, numero, metodo }) {
   const existentes = await repo.listarLineas(pool, actor.empresaId);
   const usadas = existentes.filter((l) =>
     sucursalId ? l.sucursal_id !== null && Number(l.sucursal_id) === Number(sucursalId) : l.sucursal_id === null
@@ -177,11 +179,12 @@ async function crearSinDuplicar(actor, sucursalId, alias) {
       sucursalId ? `Esta sucursal ya tiene el máximo de ${MAX_LINEAS} líneas de WhatsApp.` : `La empresa ya tiene el máximo de ${MAX_LINEAS} líneas generales.`
     );
   }
+  if (await repo.existeNumero(pool, actor.empresaId, sucursalId, numero)) throw new ErrorHttp(409, AVISO_NUMERO_REPETIDO);
   let linea;
   try {
-    linea = await repo.crearLinea(pool, actor.empresaId, { sucursalId: sucursalId ?? null, alias });
+    linea = await repo.crearLinea(pool, actor.empresaId, { sucursalId: sucursalId ?? null, alias, numero, metodo });
   } catch (err) {
-    if (err.code === '23505') throw new ErrorHttp(409, 'Ya existe una línea con esos datos.');
+    if (err.code === '23505') throw new ErrorHttp(409, AVISO_NUMERO_REPETIDO);
     throw err;
   }
   // Arranca el socket para que genere el QR
@@ -191,7 +194,7 @@ async function crearSinDuplicar(actor, sucursalId, alias) {
 
 export async function crearLinea(actor, datos) {
   exigirSucursal(actor, datos.sucursalId);
-  return crearSinDuplicar(actor, datos.sucursalId ?? null, datos.alias);
+  return crearSinDuplicar(actor, datos.sucursalId ?? null, datos);
 }
 
 // ---------- Desde la Caja: la sucursal sale del turno abierto ----------
@@ -210,13 +213,13 @@ export async function listarLineasCaja(actor) {
     .filter((l) => l.sucursal_id === null || Number(l.sucursal_id) === Number(t.sucursal_id))
     .map((l) => {
       const propia = l.sucursal_id !== null;
-      return { ...l, propia, ultimo_qr: propia ? l.ultimo_qr : null };
+      return { ...l, propia, ultimo_qr: propia ? l.ultimo_qr : null, codigo_vinculacion: propia ? l.codigo_vinculacion : null };
     });
 }
 
 export async function crearLineaCaja(actor, datos) {
   const t = await turnoDeCaja(actor);
-  return crearSinDuplicar(actor, Number(t.sucursal_id), datos.alias);
+  return crearSinDuplicar(actor, Number(t.sucursal_id), datos);
 }
 
 async function exigirLinea(actor, lineaId) {
@@ -237,6 +240,39 @@ export async function eliminarLinea(actor, lineaId) {
   await desconectarBaileys(actor.empresaId, lineaId);
   await repo.eliminarLinea(pool, actor.empresaId, lineaId);
   return { ok: true };
+}
+
+// ---------- Vincular de nuevo (QR o código) ----------
+async function revincular(actor, l, { numero, metodo }) {
+  const tel = numero ?? l.numero;
+  if (!tel) throw new ErrorHttp(400, 'Escribe el número de WhatsApp de 10 dígitos');
+  if (await repo.existeNumero(pool, actor.empresaId, l.sucursal_id, tel, l.id)) throw new ErrorHttp(409, AVISO_NUMERO_REPETIDO);
+  await desconectarBaileys(actor.empresaId, l.id);
+  let linea;
+  try {
+    linea = await repo.prepararRevincular(pool, actor.empresaId, l.id, { numero: tel, metodo });
+  } catch (err) {
+    if (err.code === '23505') throw new ErrorHttp(409, AVISO_NUMERO_REPETIDO);
+    throw err;
+  }
+  iniciarConexionBaileys(actor.empresaId, l.id).catch((e) => console.error('Línea', l.id, e.message));
+  return linea;
+}
+
+export async function revincularLinea(actor, lineaId, datos) {
+  const l = await exigirLinea(actor, lineaId);
+  exigirSucursal(actor, l.sucursal_id === null ? null : Number(l.sucursal_id));
+  return revincular(actor, l, datos);
+}
+
+// Caja: solo las líneas de la sucursal de su turno
+export async function revincularLineaCaja(actor, lineaId, datos) {
+  const t = await turnoDeCaja(actor);
+  const l = await exigirLinea(actor, lineaId);
+  if (l.sucursal_id === null || Number(l.sucursal_id) !== Number(t.sucursal_id)) {
+    throw new ErrorHttp(403, 'Solo puedes vincular las líneas de tu sucursal');
+  }
+  return revincular(actor, l, datos);
 }
 
 export async function listarEventos(actor, sucursalId) {

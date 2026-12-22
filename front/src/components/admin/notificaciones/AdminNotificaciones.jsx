@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../../../utils/apiFetch.js';
 import EncabezadoApp from '../../shared/EncabezadoApp.jsx';
 import MensajeError from '../../shared/MensajeError.jsx';
+import {
+  ESTADOS_LINEA, avisoLinea, numeroValido, CampoNumero, SelectorMetodo, VistaVinculacion, FormVincularDeNuevo,
+} from '../../shared/VinculacionWhatsapp.jsx';
 
 const SECCIONES = [
   { id: 'lineas', nombre: 'WhatsApp' },
@@ -14,12 +17,7 @@ const EVENTOS = {
   nota_entregada: 'Nota entregada',
 };
 
-const ESTADOS = {
-  desconectado: 'Desconectado',
-  conectando: 'Conectando…',
-  qr_listo: 'Escanea el QR',
-  conectado: 'Conectado',
-};
+const ESTADOS = ESTADOS_LINEA;
 
 const btn = 'px-4 min-h-10 rounded-xl text-sm font-medium';
 const btnPrimario = `${btn} bg-[var(--c-primario)] text-white disabled:opacity-50`;
@@ -29,9 +27,6 @@ const input =
 
 // ---------- Líneas de WhatsApp (sesión y QR) ----------
 const nombreAlcance = (sucursales, id) => (id ? (sucursales.find((s) => Number(s.id) === id)?.nombre ?? `Sucursal ${id}`) : 'Toda la empresa');
-
-// Nunca se muestra el error técnico: solo una indicación clara
-const AVISO_CONEXION = 'Se perdió la conexión con WhatsApp. Desconecta la línea y vuelve a vincularla con un QR nuevo.';
 
 function SelectorAlcance({ sucursales, valor, onCambiar }) {
   return (
@@ -50,9 +45,12 @@ function Lineas({ sucursales }) {
   const [lineas, setLineas] = useState(null);
   const [error, setError] = useState(null);
   const [alias, setAlias] = useState('');
+  const [numero, setNumero] = useState('');
+  const [metodo, setMetodo] = useState('qr');
   const [sucursalId, setSucursalId] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const [confirmarId, setConfirmarId] = useState(null);
+  const [revincularId, setRevincularId] = useState(null);
 
   const cargar = useCallback(async () => {
     try {
@@ -91,10 +89,16 @@ function Lineas({ sucursales }) {
   const crear = (ev) => {
     ev.preventDefault();
     accion(async () => {
-      await apiFetch('/notificaciones/lineas', { metodo: 'POST', cuerpo: { alias: alias.trim(), sucursalId } });
+      await apiFetch('/notificaciones/lineas', { metodo: 'POST', cuerpo: { alias: alias.trim(), sucursalId, numero, metodo } });
       setAlias('');
+      setNumero('');
     });
   };
+  const revincular = (id, cuerpo) =>
+    accion(async () => {
+      await apiFetch(`/notificaciones/lineas/${id}/revincular`, { metodo: 'POST', cuerpo });
+      setRevincularId(null);
+    });
   const desconectar = (id) => accion(() => apiFetch(`/notificaciones/lineas/${id}/desconectar`, { metodo: 'POST' }));
   const eliminar = (id) => {
     setConfirmarId(null);
@@ -110,10 +114,14 @@ function Lineas({ sucursales }) {
       {error && <MensajeError error={error} />}
       <form onSubmit={crear} className="flex flex-wrap gap-2">
         <input className={`${input} flex-1 min-w-48`} placeholder="Nombre de la línea (ej. Principal)" value={alias} onChange={(e) => setAlias(e.target.value)} />
+        <CampoNumero className="flex-1 min-w-48" valor={numero} onCambiar={setNumero} />
         <div className="min-w-48">
           <SelectorAlcance sucursales={sucursales} valor={sucursalId} onCambiar={setSucursalId} />
         </div>
-        <button type="submit" disabled={ocupado || alias.trim().length < 2} className={btnPrimario}>
+        <div className="min-w-48">
+          <SelectorMetodo valor={metodo} onCambiar={setMetodo} />
+        </div>
+        <button type="submit" disabled={ocupado || alias.trim().length < 2 || !numeroValido(numero)} className={btnPrimario}>
           Agregar
         </button>
       </form>
@@ -134,7 +142,7 @@ function Lineas({ sucursales }) {
                     {ESTADOS[l.estado] ?? l.estado}
                     {l.numero ? ` · +${l.numero}` : ''}
                   </p>
-                  {l.ultimo_error && l.estado === 'desconectado' && <p className="text-xs text-amber-700 mt-1">{AVISO_CONEXION}</p>}
+                  {avisoLinea(l) && <p className="text-xs text-amber-700 mt-1">{avisoLinea(l)}</p>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {confirmarId === l.id ? (
@@ -149,7 +157,11 @@ function Lineas({ sucursales }) {
                     </>
                   ) : (
                     <>
-                      {l.estado !== 'desconectado' && (
+                      {l.estado === 'desconectado' ? (
+                        <button type="button" disabled={ocupado} onClick={() => setRevincularId(l.id)} className={btnPrimario}>
+                          Vincular de nuevo
+                        </button>
+                      ) : (
                         <button type="button" disabled={ocupado} onClick={() => desconectar(l.id)} className={btnSecundario}>
                           Desconectar
                         </button>
@@ -161,16 +173,14 @@ function Lineas({ sucursales }) {
                   )}
                 </div>
               </div>
-              {l.estado === 'qr_listo' && l.ultimo_qr && (
-                <div className="mt-3 flex flex-col items-center">
-                  <img src={l.ultimo_qr} alt="Código QR de WhatsApp" className="w-56 h-56" />
-                  <p className="text-xs text-neutral-500 mt-2 text-center">
-                    WhatsApp → Dispositivos vinculados → Vincular un dispositivo.
-                  </p>
-                </div>
-              )}
-              {l.estado === 'desconectado' && (
-                <p className="text-xs text-neutral-500 mt-2">Si acabas de agregarla, espera unos segundos a que aparezca el QR.</p>
+              <VistaVinculacion linea={l} />
+              {revincularId === l.id && (
+                <FormVincularDeNuevo
+                  linea={l}
+                  ocupado={ocupado}
+                  onVincular={(cuerpo) => revincular(l.id, cuerpo)}
+                  onCancelar={() => setRevincularId(null)}
+                />
               )}
             </li>
           ))}

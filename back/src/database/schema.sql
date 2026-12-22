@@ -2004,3 +2004,20 @@ CREATE INDEX IF NOT EXISTS idx_whatsapp_cola_empresa ON whatsapp_cola (empresa_i
 DROP INDEX IF EXISTS uq_whatsapp_linea_sucursal;
 DROP INDEX IF EXISTS uq_whatsapp_linea_empresa;
 CREATE INDEX IF NOT EXISTS idx_whatsapp_lineas_sucursal ON whatsapp_lineas (empresa_id, sucursal_id) WHERE activo;
+
+-- ============ BLOQUE 63: VINCULACIÓN POR CÓDIGO Y NÚMERO ÚNICO ============
+ALTER TABLE whatsapp_lineas ADD COLUMN IF NOT EXISTS metodo_vinculacion TEXT NOT NULL DEFAULT 'qr';
+ALTER TABLE whatsapp_lineas ADD COLUMN IF NOT EXISTS codigo_vinculacion TEXT;
+
+-- Los números se guardan con 10 dígitos (las líneas ya vinculadas traían la lada 52/521)
+UPDATE whatsapp_lineas
+SET numero = right(regexp_replace(numero, '\D', '', 'g'), 10)
+WHERE numero IS NOT NULL AND numero !~ '^\d{10}$';
+
+-- Mismo número no se repite en una sucursal, ni entre las líneas generales de la empresa
+CREATE UNIQUE INDEX IF NOT EXISTS uq_whatsapp_lineas_numero_sucursal
+  ON whatsapp_lineas (empresa_id, sucursal_id, numero)
+  WHERE activo AND sucursal_id IS NOT NULL AND numero IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_whatsapp_lineas_numero_general
+  ON whatsapp_lineas (empresa_id, numero)
+  WHERE activo AND sucursal_id IS NULL AND numero IS NOT NULL;

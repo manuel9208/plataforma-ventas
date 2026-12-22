@@ -71,6 +71,10 @@ async function usePostgresAuthState(empresaId, lineaId) {
 const borrarSesion = (empresaId, lineaId) =>
   pool.query(`DELETE FROM baileys_sesiones WHERE empresa_id = $1 AND linea_id = $2`, [empresaId, lineaId]);
 
+// Números: se comparan siempre con 10 dígitos; WhatsApp los pide con lada 52 (México)
+const ultimos10 = (n) => String(n || '').replace(/\D/g, '').slice(-10);
+const telefonoWhatsapp = (n) => `52${ultimos10(n)}`;
+
 // Reconexión con revisión previa: no revive líneas eliminadas ni desconectadas por el usuario
 function programarReconexion(empresaId, lineaId, ms) {
   const clave = `${empresaId}:${lineaId}`;
@@ -88,6 +92,9 @@ async function crearSocket(empresaId, lineaId, clave) {
     if (typeof makeWASocket !== 'function') throw new Error('No se pudo cargar Baileys (makeWASocket)');
     await repo.actualizarEstadoLinea(pool, empresaId, lineaId, { estado: 'conectando', ultimo_error: null });
 
+    const linea = await repo.obtenerLinea(pool, empresaId, lineaId);
+    const porCodigo = linea?.metodo_vinculacion === 'codigo' && Boolean(linea?.numero);
+    let codigoPedido = false; // el código se pide una sola vez por conexión
     const { state, saveCreds } = await usePostgresAuthState(empresaId, lineaId);
     const { version } = await (fetchLatestBaileysVersion?.() ?? Promise.reject()).catch(() => ({ version: undefined }));
     const browser = Browsers?.ubuntu?.('Chrome') ?? ['Ubuntu', 'Chrome', '22.04.4'];
@@ -99,17 +106,47 @@ async function crearSocket(empresaId, lineaId, clave) {
     sock.ev.on('connection.update', async (u) => {
       const { connection, lastDisconnect, qr } = u;
       try {
-        if (qr) {
+        if (qr && porCodigo) {
+          // Vinculación por código: en lugar del QR se muestra un código de 8 caracteres
+          if (!codigoPedido) {
+            codigoPedido = true;
+            try {
+              const codigo = await sock.requestPairingCode(telefonoWhatsapp(linea.numero));
+              await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+                estado: 'qr_listo', ultimo_qr: null, codigo_vinculacion: codigo, qr_generado_en: new Date(), ultimo_error: null,
+              });
+            } catch (e) {
+              console.error(`[Baileys ${clave}] no se pudo pedir el código:`, e.stack || e);
+              await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+                estado: 'desconectado', codigo_vinculacion: null, ultimo_error: 'No se pudo generar el código',
+              });
+            }
+          }
+        } else if (qr) {
           await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-            estado: 'qr_listo', ultimo_qr: await qrcode.toDataURL(qr), qr_generado_en: new Date(),
+            estado: 'qr_listo', ultimo_qr: await qrcode.toDataURL(qr), codigo_vinculacion: null, qr_generado_en: new Date(),
           });
         }
         if (connection === 'open') {
+          const conectado = ultimos10(sock.user?.id?.split(':')[0]?.split('@')[0]);
+          const registrado = ultimos10(linea?.numero);
+          if (registrado && conectado !== registrado) {
+            // Se vinculó un WhatsApp distinto al registrado: se desconecta con aviso
+            detenidas.add(clave);
+            if (socketsActivos.get(clave) === sock) socketsActivos.delete(clave);
+            try { await sock.logout(); } catch { try { sock.end?.(undefined); } catch {} }
+            await borrarSesion(empresaId, lineaId);
+            await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
+              estado: 'desconectado', ultimo_qr: null, codigo_vinculacion: null,
+              ultimo_error: `El WhatsApp vinculado (${conectado}) no es el número registrado (${registrado})`,
+            });
+            return;
+          }
           abiertas.add(clave);
           reintentos.delete(clave);
-          const numero = sock.user?.id?.split(':')[0]?.split('@')[0] || null;
           await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-            estado: 'conectado', numero, ultimo_qr: null, conectado_en: new Date(), ultimo_error: null,
+            estado: 'conectado', numero: registrado || conectado || null, ultimo_qr: null, codigo_vinculacion: null,
+            conectado_en: new Date(), ultimo_error: null,
           });
         } else if (connection === 'close') {
           abiertas.delete(clave);
@@ -129,13 +166,13 @@ async function crearSocket(empresaId, lineaId, clave) {
             // Se cerró la sesión desde el teléfono: se borran credenciales para pedir un QR nuevo
             await borrarSesion(empresaId, lineaId);
             await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-              estado: 'desconectado', ultimo_qr: null, ultimo_error: 'Sesión cerrada desde el teléfono',
+              estado: 'desconectado', ultimo_qr: null, codigo_vinculacion: null, ultimo_error: 'Sesión cerrada desde el teléfono',
             });
             return;
           }
           if (codigo === COD.reemplazada) {
             await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-              estado: 'desconectado', ultimo_qr: null, ultimo_error: 'La sesión se abrió en otro lugar',
+              estado: 'desconectado', ultimo_qr: null, codigo_vinculacion: null, ultimo_error: 'La sesión se abrió en otro lugar',
             });
             return;
           }
@@ -143,7 +180,7 @@ async function crearSocket(empresaId, lineaId, clave) {
             // Nunca se vinculó (el QR venció sin escanearse): se detiene para no generar QR sin que nadie lo vea
             await borrarSesion(empresaId, lineaId);
             await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-              estado: 'desconectado', ultimo_qr: null, ultimo_error: 'El QR venció sin escanearse',
+              estado: 'desconectado', ultimo_qr: null, codigo_vinculacion: null, ultimo_error: 'La vinculación venció sin completarse',
             });
             return;
           }

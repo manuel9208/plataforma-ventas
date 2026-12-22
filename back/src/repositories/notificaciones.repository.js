@@ -117,7 +117,7 @@ export async function listarLineas(db, empresaId) {
   exigirEmpresa(empresaId);
   const r = await db.query(
     `SELECT id, sucursal_id, alias, proveedor, activo, estado, numero, ultimo_qr, qr_generado_en,
-            conectado_en, ultimo_error, creado_en
+            conectado_en, ultimo_error, creado_en, metodo_vinculacion, codigo_vinculacion
      FROM whatsapp_lineas WHERE empresa_id = $1 AND activo ORDER BY id`,
     [empresaId]
   );
@@ -130,17 +130,48 @@ export async function obtenerLinea(db, empresaId, lineaId) {
   return r.rows[0] || null;
 }
 
-export async function crearLinea(db, empresaId, { sucursalId, alias }) {
+export async function crearLinea(db, empresaId, { sucursalId, alias, numero, metodo = 'qr' }) {
   exigirEmpresa(empresaId);
   const r = await db.query(
-    `INSERT INTO whatsapp_lineas (empresa_id, sucursal_id, alias, proveedor, activo, estado)
-     VALUES ($1, $2, $3, 'baileys', TRUE, 'desconectado') RETURNING id, sucursal_id, alias, proveedor, estado`,
-    [empresaId, sucursalId ?? null, alias]
+    `INSERT INTO whatsapp_lineas (empresa_id, sucursal_id, alias, proveedor, activo, estado, numero, metodo_vinculacion)
+     VALUES ($1, $2, $3, 'baileys', TRUE, 'conectando', $4, $5)
+     RETURNING id, sucursal_id, alias, proveedor, estado, numero, metodo_vinculacion`,
+    [empresaId, sucursalId ?? null, alias, numero, metodo]
   );
   return r.rows[0];
 }
 
-const COLUMNAS_LINEA = new Set(['estado', 'numero', 'ultimo_qr', 'qr_generado_en', 'conectado_en', 'ultimo_error']);
+// ¿Ya hay una línea activa con ese número en la misma sucursal (o entre las generales)?
+export async function existeNumero(db, empresaId, sucursalId, numero, excluirId = null) {
+  exigirEmpresa(empresaId);
+  const r = await db.query(
+    `SELECT 1 FROM whatsapp_lineas
+     WHERE empresa_id = $1 AND activo AND numero = $2
+       AND sucursal_id IS NOT DISTINCT FROM $3::bigint
+       AND ($4::bigint IS NULL OR id <> $4::bigint)
+     LIMIT 1`,
+    [empresaId, numero, sucursalId ?? null, excluirId]
+  );
+  return r.rowCount > 0;
+}
+
+// Deja la línea lista para vincular otra vez (QR o código)
+export async function prepararRevincular(db, empresaId, lineaId, { numero, metodo }) {
+  exigirEmpresa(empresaId);
+  const r = await db.query(
+    `UPDATE whatsapp_lineas
+     SET estado = 'conectando', numero = $3, metodo_vinculacion = $4,
+         ultimo_qr = NULL, codigo_vinculacion = NULL, ultimo_error = NULL
+     WHERE empresa_id = $1 AND id = $2
+     RETURNING id, sucursal_id, alias, proveedor, estado, numero, metodo_vinculacion`,
+    [empresaId, lineaId, numero, metodo]
+  );
+  return r.rows[0];
+}
+
+const COLUMNAS_LINEA = new Set([
+  'estado', 'numero', 'ultimo_qr', 'qr_generado_en', 'conectado_en', 'ultimo_error', 'codigo_vinculacion',
+]);
 
 export async function actualizarEstadoLinea(db, empresaId, lineaId, campos) {
   exigirEmpresa(empresaId);

@@ -36,3 +36,11 @@ export const listarEventos = asyncHandler(async (req, res) => {
 export const guardarEvento = asyncHandler(async (req, res) => {
   res.json(await service.guardarEvento(req.usuario, req.datos.body));
 });
+
+export const revincularLinea = asyncHandler(async (req, res) => {
+  res.json({ datos: await service.revincularLinea(req.usuario, req.datos.params.id, req.datos.body) });
+});
+
+export const revincularLineaCaja = asyncHandler(async (req, res) => {
+  res.json({ datos: await service.revincularLineaCaja(req.usuario, req.datos.params.id, req.datos.body) });
+});
