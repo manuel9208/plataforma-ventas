@@ -1,4 +1,7 @@
-import makeWASocket, { DisconnectReason, BufferJSON, initAuthCreds, proto, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
+import makeWASocket, { DisconnectReason, Browsers, BufferJSON, initAuthCreds, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
+import * as baileys from '@whiskeysockets/baileys';
+
+const proto = baileys.proto ?? baileys.default?.proto;
 import pino from 'pino';
 import qrcode from 'qrcode';
 import { pool } from '../config/db.js';
@@ -28,7 +31,7 @@ async function usePostgresAuthState(empresaId, lineaId) {
           const data = {};
           for (const id of ids) {
             let v = await leer(`${tipo}-${id}`);
-            if (tipo === 'app-state-sync-key' && v) v = proto.Message.AppStateSyncKeyData.fromObject(v);
+            if (tipo === 'app-state-sync-key' && v && proto) v = proto.Message.AppStateSyncKeyData.fromObject(v);
             if (v) data[id] = v;
           }
           return data;
@@ -51,7 +54,7 @@ export async function iniciarConexionBaileys(empresaId, lineaId) {
   const { state, saveCreds } = await usePostgresAuthState(empresaId, lineaId);
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
 
-  const sock = makeWASocket({ version, logger, printQRInTerminal: false, auth: state, browser: ['Plataforma', 'Chrome', '1.0.0'] });
+  const sock = makeWASocket({ version, logger, printQRInTerminal: false, auth: state, browser: Browsers.ubuntu('Chrome') });
   socketsActivos.set(clave, sock);
   sock.ev.on('creds.update', () => saveCreds().catch((e) => console.error(`[Baileys ${clave}] saveCreds falló:`, e.stack || e)));
 
@@ -73,6 +76,11 @@ export async function iniciarConexionBaileys(empresaId, lineaId) {
         const codigo = lastDisconnect?.error?.output?.statusCode;
         const cerroSesion = codigo === DisconnectReason.loggedOut;
         console.warn(`[Baileys ${clave}] cerrada. código=${codigo} motivo=${lastDisconnect?.error?.message}`);
+        if (codigo === DisconnectReason.restartRequired) {
+          // Tras escanear el QR, WhatsApp pide reiniciar: se reconecta de inmediato con las credenciales ya guardadas
+          iniciarConexionBaileys(empresaId, lineaId).catch((e) => console.error(`[Baileys ${clave}] reinicio falló:`, e.stack || e));
+          return;
+        }
         await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
           estado: 'desconectado', ultimo_error: lastDisconnect?.error?.message || 'Conexión cerrada',
         });
