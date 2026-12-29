@@ -270,7 +270,25 @@ export async function enviarMensajeTexto(empresaId, lineaId, telefono, mensaje) 
   await esperarConexion(clave, sock);
   const digitos = telefono.replace(/\D/g, '');
   const numero = digitos.length === 10 ? `52${digitos}` : digitos; // clientes con 10 dígitos (México)
-  return sock.sendMessage(`${numero}@s.whatsapp.net`, { text: mensaje });
+
+  // WhatsApp confirma si el número existe y con qué JID exacto se le escribe
+  let destino;
+  try {
+    const [r] = (await sock.onWhatsApp(`${numero}@s.whatsapp.net`)) ?? [];
+    if (!r?.exists) throw new Error('sin-cuenta');
+    destino = r.jid;
+  } catch (e) {
+    if (e.message === 'sin-cuenta') throw new Error(`El número ${digitos.slice(-10)} no tiene WhatsApp`);
+    console.error(`[Baileys ${clave}] verificación falló:`, e.output?.statusCode, e.data ?? '', e.stack || e);
+    throw new Error(`verificación: ${e.message}`);
+  }
+
+  try {
+    return await sock.sendMessage(destino, { text: mensaje });
+  } catch (e) {
+    console.error(`[Baileys ${clave}] envío falló a ${destino}:`, e.output?.statusCode, e.data ?? '', e.stack || e);
+    throw new Error(`envío: ${e.message}`);
+  }
 }
 
 // Al arrancar el servidor, vuelve a levantar las líneas que estaban conectadas
