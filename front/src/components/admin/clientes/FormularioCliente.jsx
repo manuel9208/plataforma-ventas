@@ -18,7 +18,7 @@ export default function FormularioCliente({ cliente, onGuardar, onCerrar }) {
     correo: cliente?.correo ?? '',
     cumple: cliente?.cumpleanos ?? null,
     notas: cliente?.notas ?? '',
-    aceptaWhatsapp: cliente?.aceptaWhatsapp ?? false,
+    aceptaWhatsapp: cliente?.aceptaWhatsapp ?? true,
   }));
   const [error, setError] = useState('');
   const [detalles, setDetalles] = useState([]);
@@ -84,7 +84,7 @@ export default function FormularioCliente({ cliente, onGuardar, onCerrar }) {
         )}
         <Interruptor
           etiqueta="Acepta avisos por WhatsApp"
-          descripcion="Enciéndelo solo si el cliente aceptó recibirlos. Se guarda la fecha en que aceptó."
+          descripcion="Recibe por WhatsApp los avisos de su nota. Apágalo solo si el cliente no los quiere."
           valor={f.aceptaWhatsapp}
           onCambiar={(v) => set('aceptaWhatsapp', v)}
         />

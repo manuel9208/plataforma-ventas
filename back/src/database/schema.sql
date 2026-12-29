@@ -2021,3 +2021,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_whatsapp_lineas_numero_sucursal
 CREATE UNIQUE INDEX IF NOT EXISTS uq_whatsapp_lineas_numero_general
   ON whatsapp_lineas (empresa_id, numero)
   WHERE activo AND sucursal_id IS NULL AND numero IS NOT NULL;
+
+-- ============ BLOQUE 64: CLIENTES NACEN ACEPTANDO AVISOS POR WHATSAPP ============
+-- Todo cliente nuevo recibe los avisos de su nota; si no los quiere, los desactiva en su perfil
+ALTER TABLE clientes ALTER COLUMN acepta_whatsapp SET DEFAULT TRUE;

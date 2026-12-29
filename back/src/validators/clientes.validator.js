@@ -37,7 +37,7 @@ export const crearBody = z
     correo: correo.optional(),
     notas: notas.optional(),
     cumpleanos: cumpleanos.optional(),
-    aceptaWhatsapp: z.boolean().default(false),
+    aceptaWhatsapp: z.boolean().default(true),
   })
   .strict();
 

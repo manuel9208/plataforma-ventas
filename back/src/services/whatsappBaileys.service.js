@@ -16,6 +16,7 @@ const BufferJSON = tomar('BufferJSON');
 const initAuthCreds = tomar('initAuthCreds');
 const fetchLatestBaileysVersion = tomar('fetchLatestBaileysVersion');
 const proto = tomar('proto');
+const isJidBroadcast = tomar('isJidBroadcast');
 
 const COD = {
   cerroSesion: DisconnectReason.loggedOut ?? 401,
@@ -99,7 +100,19 @@ async function crearSocket(empresaId, lineaId, clave) {
     const { version } = await (fetchLatestBaileysVersion?.() ?? Promise.reject()).catch(() => ({ version: undefined }));
     const browser = Browsers?.ubuntu?.('Chrome') ?? ['Ubuntu', 'Chrome', '22.04.4'];
 
-    const sock = makeWASocket({ version, logger, printQRInTerminal: false, auth: state, browser });
+    const sock = makeWASocket({
+      version,
+      logger,
+      printQRInTerminal: false,
+      auth: state,
+      browser,
+      // La línea solo manda avisos: ignora Estados, difusiones y canales (evita el corte "Stream Errored (ack)")
+      shouldIgnoreJid: (jid) => Boolean(isJidBroadcast?.(jid)) || String(jid || '').endsWith('@newsletter'),
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      fireInitQueries: false, // evita el "Timed Out" de las consultas iniciales al reconectar
+      generateHighQualityLinkPreview: false,
+    });
     socketsActivos.set(clave, sock);
     sock.ev.on('creds.update', () => saveCreds().catch((e) => console.error(`[Baileys ${clave}] saveCreds falló:`, e.stack || e)));
 

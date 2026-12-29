@@ -417,7 +417,8 @@ export async function crear(actor, datos, ip) {
           if (!previo.activo) throw new ErrorHttp(409, 'Ese teléfono pertenece a un cliente dado de baja');
           clienteId = previo.id;
         } else {
-          clienteId = await clientesRepo.insertar(db, e, { ...datos.clienteNuevo, aceptaWhatsapp: false, usuarioId: actor.id });
+          // Todo cliente nuevo nace aceptando avisos de su nota; si no los quiere, los desactiva en su perfil
+          clienteId = await clientesRepo.insertar(db, e, { ...datos.clienteNuevo, aceptaWhatsapp: true, usuarioId: actor.id });
           await registrarBitacora(db, {
             empresaId: e,
             sucursalId,
