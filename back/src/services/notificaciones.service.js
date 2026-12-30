@@ -120,6 +120,13 @@ export async function avisarArticulosListos(db, { empresaId, ventaId, partidaIds
   });
 }
 
+// Un envío que nunca responde no debe congelar la cola
+function conLimite(promesa, ms, texto) {
+  let t;
+  const limite = new Promise((_, mal) => { t = setTimeout(() => mal(new Error(texto)), ms); });
+  return Promise.race([promesa, limite]).finally(() => clearTimeout(t));
+}
+
 // ---------- Worker de envío ----------
 export async function procesarColaEnvios() {
   await repo.liberarAtorados(pool);
@@ -136,7 +143,11 @@ export async function procesarColaEnvios() {
       let texto = item.mensaje;
       if (item.pin_cifrado) texto = texto.replaceAll('{pin}', descifrar(item.pin_cifrado));
       if (linea.proveedor !== 'baileys') throw new Error('Proveedor Meta aún no implementado');
-      await enviarMensajeTexto(item.empresa_id, linea.id, item.telefono, texto);
+      await conLimite(
+        enviarMensajeTexto(item.empresa_id, linea.id, item.telefono, texto),
+        60_000,
+        'Tiempo agotado al enviar (60 s)'
+      );
       await repo.actualizarMensajeEnCola(pool, item.id, {
         estado: 'enviado', linea_id: linea.id, enviado_en: new Date(), error_motivo: null,
       });
