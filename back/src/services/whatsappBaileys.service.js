@@ -274,8 +274,8 @@ export async function enviarMensajeTexto(empresaId, lineaId, telefono, mensaje) 
   const clave = `${empresaId}:${lineaId}`;
   const sock = await iniciarConexionBaileys(empresaId, lineaId);
   await esperarConexion(clave, sock);
-  const digitos = telefono.replace(/\D/g, '');
-  const numero = digitos.length === 10 ? `52${digitos}` : digitos; // clientes con 10 dígitos (México)
+  const digitos = ultimos10(telefono);
+  const numero = telefonoWhatsapp(telefono); // siempre 52 + 10 dígitos (sin el "1" antiguo)
 
   // WhatsApp confirma si el número existe y con qué JID exacto se le escribe
   let destino;
