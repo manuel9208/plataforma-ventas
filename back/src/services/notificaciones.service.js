@@ -131,6 +131,7 @@ function conLimite(promesa, ms, texto) {
 export async function procesarColaEnvios() {
   await repo.liberarAtorados(pool);
   const pendientes = await repo.reclamarMensajes(pool, 10);
+  if (pendientes.length) console.log(`[Cola WhatsApp] tomados ${pendientes.length}`);
   for (const item of pendientes) {
     try {
       const linea = await repo.obtenerLineaDisponible(pool, item.empresa_id, item.sucursal_id);
@@ -152,6 +153,10 @@ export async function procesarColaEnvios() {
         estado: 'enviado', linea_id: linea.id, enviado_en: new Date(), error_motivo: null,
       });
     } catch (err) {
+      if (/otra instancia/.test(err.message)) {
+        await repo.actualizarMensajeEnCola(pool, item.id, { estado: 'pendiente', proximo_intento: new Date(Date.now() + 60_000) });
+        continue;
+      }
       const intentos = item.intentos + 1;
       await repo.actualizarMensajeEnCola(pool, item.id, {
         intentos,

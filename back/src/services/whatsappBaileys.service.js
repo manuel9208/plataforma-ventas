@@ -159,6 +159,7 @@ async function crearSocket(empresaId, lineaId, clave) {
           }
           abiertas.add(clave);
           reintentos.delete(clave);
+          console.log(`[Baileys ${clave}] conectada`);
           await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
             estado: 'conectado', numero: registrado || conectado || null, ultimo_qr: null, codigo_vinculacion: null,
             conectado_en: new Date(), ultimo_error: null,
@@ -186,9 +187,10 @@ async function crearSocket(empresaId, lineaId, clave) {
             return;
           }
           if (codigo === COD.reemplazada) {
-            // Otra instancia (la nueva del despliegue) tomó la sesión: esta se retira sin tocar la BD
-            cedidas.add(clave);
-            detenidas.add(clave);
+            // Si esta instancia se está apagando, se retira. Si no, la otra era la vieja del despliegue: recupera la línea en 60 s
+            if (apagando) return;
+            console.warn(`[Baileys ${clave}] reemplazada por otra instancia; se recupera en 60 s`);
+            programarReconexion(empresaId, lineaId, 60_000);
             return;
           }
           if (!state.creds?.me?.id) {
@@ -222,7 +224,7 @@ async function crearSocket(empresaId, lineaId, clave) {
 // Una sola conexión por línea aunque la pidan varias partes al mismo tiempo (alta, cola, arranque)
 export function iniciarConexionBaileys(empresaId, lineaId) {
   const clave = `${empresaId}:${lineaId}`;
-  if (apagando || cedidas.has(clave)) return Promise.reject(new Error('La línea la atiende otra instancia'));
+  if (apagando) return Promise.reject(new Error('La línea la atiende otra instancia'));
   if (socketsActivos.has(clave)) return Promise.resolve(socketsActivos.get(clave));
   if (arrancando.has(clave)) return arrancando.get(clave);
   detenidas.delete(clave);

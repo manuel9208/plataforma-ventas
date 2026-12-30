@@ -90,14 +90,19 @@ export async function actualizarMensajeEnCola(db, id, campos) {
   await db.query(`UPDATE whatsapp_cola SET ${sets} WHERE id = $1`, [id, ...valores]);
 }
 
-// Reclama mensajes de forma atómica: dos instancias nunca toman el mismo
+// Reclama mensajes de forma atómica: dos instancias nunca toman el mismo.
+// Solo toma mensajes cuya sucursal tiene una línea conectada; los demás esperan sin tapar la cola.
 export async function reclamarMensajes(db, limite = 10) {
   const r = await db.query(
     `UPDATE whatsapp_cola c SET estado = 'enviando', proximo_intento = now()
      WHERE c.id IN (
-       SELECT id FROM whatsapp_cola
-       WHERE estado IN ('pendiente', 'agrupando') AND enviar_despues_de <= now() AND proximo_intento <= now()
-       ORDER BY creado_en LIMIT $1 FOR UPDATE SKIP LOCKED)
+       SELECT q.id FROM whatsapp_cola q
+       WHERE q.estado IN ('pendiente', 'agrupando') AND q.enviar_despues_de <= now() AND q.proximo_intento <= now()
+         AND EXISTS (
+           SELECT 1 FROM whatsapp_lineas l
+           WHERE l.empresa_id = q.empresa_id AND l.activo AND l.estado = 'conectado'
+             AND (l.sucursal_id = q.sucursal_id OR l.sucursal_id IS NULL))
+       ORDER BY q.creado_en LIMIT $1 FOR UPDATE OF q SKIP LOCKED)
      RETURNING c.*`,
     [limite]
   );
