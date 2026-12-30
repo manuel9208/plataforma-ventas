@@ -31,6 +31,8 @@ const arrancando = new Map(); // clave -> promesa del socket en creación (evita
 const abiertas = new Set(); // claves con conexión abierta, listas para enviar
 const detenidas = new Set(); // líneas desconectadas o eliminadas por el usuario: no se reconectan solas
 const reintentos = new Map(); // clave -> reintentos seguidos tras un corte
+const cedidas = new Set(); // líneas que tomó otra instancia (despliegue): esta ya no se reconecta
+let apagando = false;
 
 // Los Buffer se guardan con BufferJSON; si no, la sesión no se puede leer tras reiniciar
 const serializar = (v) => JSON.parse(JSON.stringify(v, BufferJSON.replacer));
@@ -184,9 +186,9 @@ async function crearSocket(empresaId, lineaId, clave) {
             return;
           }
           if (codigo === COD.reemplazada) {
-            await repo.actualizarEstadoLinea(pool, empresaId, lineaId, {
-              estado: 'desconectado', ultimo_qr: null, codigo_vinculacion: null, ultimo_error: 'La sesión se abrió en otro lugar',
-            });
+            // Otra instancia (la nueva del despliegue) tomó la sesión: esta se retira sin tocar la BD
+            cedidas.add(clave);
+            detenidas.add(clave);
             return;
           }
           if (!state.creds?.me?.id) {
@@ -220,6 +222,7 @@ async function crearSocket(empresaId, lineaId, clave) {
 // Una sola conexión por línea aunque la pidan varias partes al mismo tiempo (alta, cola, arranque)
 export function iniciarConexionBaileys(empresaId, lineaId) {
   const clave = `${empresaId}:${lineaId}`;
+  if (apagando || cedidas.has(clave)) return Promise.reject(new Error('La línea la atiende otra instancia'));
   if (socketsActivos.has(clave)) return Promise.resolve(socketsActivos.get(clave));
   if (arrancando.has(clave)) return arrancando.get(clave);
   detenidas.delete(clave);
@@ -232,6 +235,7 @@ export async function desconectarBaileys(empresaId, lineaId) {
   const clave = `${empresaId}:${lineaId}`;
   detenidas.add(clave);
   reintentos.delete(clave);
+  cedidas.delete(clave);
   const sock = socketsActivos.get(clave) ?? (await arrancando.get(clave)?.catch(() => null));
   socketsActivos.delete(clave);
   abiertas.delete(clave);
@@ -296,4 +300,15 @@ export async function reconectarLineas() {
   for (const l of await repo.lineasParaReconectar(pool)) {
     iniciarConexionBaileys(l.empresa_id, l.id).catch((e) => console.error('Reconexión línea', l.id, e.message));
   }
+}
+
+// Al apagar (despliegue en Render): suelta los sockets sin cerrar sesión y sin tocar la BD
+export function cerrarConexiones() {
+  apagando = true;
+  for (const [clave, sock] of socketsActivos) {
+    detenidas.add(clave);
+    try { sock.end?.(undefined); } catch {}
+  }
+  socketsActivos.clear();
+  abiertas.clear();
 }

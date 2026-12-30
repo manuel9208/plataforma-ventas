@@ -5,7 +5,7 @@ import { env } from './src/config/env.js';
 import { origenPermitido } from './src/utils/origenesPermitidos.js';
 import { crearRouterPrincipal } from './src/routes/index.js';
 import { asignarRequestId, noEncontrado, manejarErrores } from './src/middlewares/manejarErrores.js';
-import { reconectarLineas } from './src/services/whatsappBaileys.service.js';
+import { reconectarLineas, cerrarConexiones } from './src/services/whatsappBaileys.service.js';
 import { procesarColaEnvios } from './src/services/notificaciones.service.js';
 
 // Diagnóstico: registra errores que antes tumbaban el proceso sin dejar rastro
@@ -45,8 +45,15 @@ app.listen(env.PORT, () => {
 
   // Worker de envío: cada 15 s, sin solaparse si una vuelta tarda más
   let enCurso = false;
+  let apagando = false;
+  process.on('SIGTERM', () => {
+    apagando = true;
+    console.log('SIGTERM: soltando líneas de WhatsApp');
+    cerrarConexiones();
+    setTimeout(() => process.exit(0), 2000).unref();
+  });
   setInterval(async () => {
-    if (enCurso) return;
+    if (enCurso || apagando) return;
     enCurso = true;
     try {
       await procesarColaEnvios();
