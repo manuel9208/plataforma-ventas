@@ -282,7 +282,8 @@ export async function enviarMensajeTexto(empresaId, lineaId, telefono, mensaje) 
   try {
     const [r] = (await sock.onWhatsApp(`${numero}@s.whatsapp.net`)) ?? [];
     if (!r?.exists) throw new Error('sin-cuenta');
-    destino = r.jid;
+    // Quita el "1" antiguo de México: 521XXXXXXXXXX → 52XXXXXXXXXX
+    destino = String(r.jid).replace(/^521(\d{10})@/, '52$1@');
   } catch (e) {
     if (e.message === 'sin-cuenta') throw new Error(`El número ${digitos.slice(-10)} no tiene WhatsApp`);
     console.error(`[Baileys ${clave}] verificación falló:`, e.output?.statusCode, e.data ?? '', e.stack || e);
