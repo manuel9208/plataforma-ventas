@@ -109,7 +109,8 @@ async function crearSocket(empresaId, lineaId, clave) {
       auth: state,
       browser,
       // La línea solo manda avisos: ignora Estados, difusiones y canales (evita el corte "Stream Errored (ack)")
-      shouldIgnoreJid: (jid) => Boolean(isJidBroadcast?.(jid)) || String(jid || '').endsWith('@newsletter'),
+      shouldIgnoreJid: (jid) =>
+        Boolean(isJidBroadcast?.(jid)) || String(jid || '').endsWith('@newsletter') || String(jid || '').endsWith('@g.us'),
       markOnlineOnConnect: false,
       syncFullHistory: false,
       fireInitQueries: false, // evita el "Timed Out" de las consultas iniciales al reconectar
