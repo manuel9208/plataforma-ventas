@@ -246,6 +246,45 @@ export async function setBaileysAuthKey(db, empresaId, lineaId, clave, valor) {
   );
 }
 
+export async function getBaileysAuthKeysBatch(db, empresaId, lineaId, claves) {
+  exigirEmpresa(empresaId);
+  if (!claves?.length) return new Map();
+  const r = await db.query(
+    `SELECT clave, valor FROM baileys_sesiones WHERE empresa_id = $1 AND linea_id = $2 AND clave = ANY($3::text[])`,
+    [empresaId, lineaId, claves]
+  );
+  const mapa = new Map();
+  for (const row of r.rows) {
+    let v = row.valor;
+    if (typeof v === 'string') {
+      try { v = JSON.parse(v); } catch {}
+    }
+    if (v !== undefined && v !== null) mapa.set(row.clave, v);
+  }
+  return mapa;
+}
+
+export async function setBaileysAuthKeysBatch(db, empresaId, lineaId, entradasGuardar, clavesBorrar) {
+  exigirEmpresa(empresaId);
+  if (entradasGuardar.length) {
+    const claves = entradasGuardar.map((e) => e.clave);
+    const valores = entradasGuardar.map((e) => JSON.stringify(e.valor));
+    await db.query(
+      `INSERT INTO baileys_sesiones (empresa_id, linea_id, clave, valor)
+       SELECT $1, $2, t.c, t.v::jsonb
+       FROM UNNEST($3::text[], $4::text[]) AS t(c, v)
+       ON CONFLICT (linea_id, clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = now()`,
+      [empresaId, lineaId, claves, valores]
+    );
+  }
+  if (clavesBorrar.length) {
+    await db.query(
+      `DELETE FROM baileys_sesiones WHERE empresa_id = $1 AND linea_id = $2 AND clave = ANY($3::text[])`,
+      [empresaId, lineaId, clavesBorrar]
+    );
+  }
+}
+
 // ---------- Configuración de eventos (la sucursal manda sobre la empresa) ----------
 export async function listarConfigEventos(db, empresaId, sucursalId) {
   exigirEmpresa(empresaId);
